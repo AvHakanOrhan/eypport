@@ -57,6 +57,10 @@ class DocumentSession:
         # PDF ise renderer'ı başlat
         if self.category == 'pdf':
             self._init_pdf()
+        elif self.category == 'image':
+            self.total_pages = 1
+        elif self.category in ['xml', 'text']:
+            pass # Gelecekte özel init gerekirse buraya
     
     def _init_pdf(self):
         """PDF renderer'ı başlatır."""
@@ -73,6 +77,23 @@ class DocumentSession:
         return self.category == 'pdf' and self._pdf_renderer is not None
     
     @property
+    def is_xml(self) -> bool:
+        return self.category == 'xml'
+    
+    @property
+    def is_image(self) -> bool:
+        return self.category == 'image'
+    
+    @property
+    def is_visual(self) -> bool:
+        """PDF veya Resim gibi görsel bir belge mi?"""
+        return self.is_pdf or self.is_image
+    
+    @property
+    def is_text(self) -> bool:
+        return self.category == 'text'
+    
+    @property
     def has_multiple_pages(self) -> bool:
         return self.total_pages > 1
     
@@ -83,8 +104,20 @@ class DocumentSession:
     def get_page_pixmap(self, page_index: int, dpi: int = 150) -> Optional[QPixmap]:
         """
         Belirtilen sayfanın pixmap'ini döndürür.
-        Önbellek zinciri: cache → renderer → None
+        Önbellek zinciri: cache → renderer/image → None
         """
+        # Resim ise doğrudan dosyayı oku
+        if self.is_image:
+            if page_index == 0:
+                if 0 in self._pixmap_cache:
+                    return self._pixmap_cache[0]
+                
+                pixmap = QPixmap(self.file_path)
+                if not pixmap.isNull():
+                    self._pixmap_cache[0] = pixmap
+                return pixmap
+            return None
+
         if not self.is_pdf:
             return None
         
@@ -137,6 +170,32 @@ class DocumentSession:
         self._processed_cache.clear()
         self._display_cache.clear()
     
+    def get_xml_content(self) -> str:
+        """XML dosyasını okur ve pretty-print formatında döndürür."""
+        if not self.is_xml:
+            return ""
+            
+        try:
+            import xml.dom.minidom
+            with open(self.file_path, 'r', encoding='utf-8') as f:
+                content = f.read()
+            
+            # Pretty print
+            dom = xml.dom.minidom.parseString(content)
+            # transform to pretty string, removing extra empty lines that toxml adds
+            pretty_xml = dom.toprettyxml(indent="  ")
+            return "\n".join([line for line in pretty_xml.splitlines() if line.strip()])
+        except Exception as e:
+            return f"XML Okuma Hatası: {str(e)}"
+
+    def get_text_content(self) -> str:
+        """Metin dosyasını okur."""
+        try:
+            with open(self.file_path, 'r', encoding='utf-8') as f:
+                return f.read()
+        except Exception as e:
+            return f"Metin Okuma Hatası: {str(e)}"
+
     def close(self):
         """Oturumu kapatır ve kaynakları temizler."""
         if self._pdf_renderer:
@@ -151,7 +210,7 @@ class DocumentSession:
     @property
     def source_info(self) -> str:
         """Kaynak bilgi satırı (viewer üstünde gösterilir)."""
-        render_type = "QPixmap" if self.is_pdf else "N/A"
+        render_type = "QPixmap" if self.is_pdf else ("Text" if self.is_xml or self.is_text else "N/A")
         return (f"Source: {self.attachment.relative_path} | "
                 f"Type: {self.category.upper()} | "
                 f"Render: [{render_type}]")

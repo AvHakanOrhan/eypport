@@ -79,3 +79,30 @@ def safe_filename(name: str) -> str:
     for ch in invalid_chars:
         name = name.replace(ch, '_')
     return name.strip()
+
+
+def format_eyp_date(date_str: str) -> str:
+    """
+    EYP tarih formatını (ISO-8601) kullanıcı dostu formata çevirir.
+    Örnek: 2026-04-10T09:27:29.661+03:00 -> 10.04.2026 09:27
+    """
+    if not date_str or date_str == "—":
+        return "—"
+    
+    try:
+        # T ve + karakterlerine göre parse et (Veya isoformat)
+        # Python 3.11+ isofromat() daha yetenekli
+        dt = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        # Fallback: Sadece ilk 10 ve saat kısmını almaya çalış
+        try:
+            # 2026-04-10T09:27...
+            parts = date_str.split('T')
+            date_part = parts[0] # 2026-04-10
+            time_part = parts[1][:5] # 09:27
+            y, m, d = date_part.split('-')
+            return f"{d}.{m}.{y} {time_part}"
+        except Exception:
+            return date_str
+

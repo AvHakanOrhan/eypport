@@ -25,6 +25,8 @@ class EYPAttachment:
 @dataclass
 class EYPMetadata:
     """Paketin üstveri bilgileri (ustveri.xml + nihai_ustveri.xml)."""
+    version: str = "2.0"                      # EYP Versiyonu (1.3, 2.0, 2.1 vb.)
+    
     # Belge Kimliği
     document_id: str = ""                    # BelgeId (UUID formatı, kopyalanabilir)
     document_no: str = ""                    # Sayı / Evrak Sayısı (ör: 2026/123)
@@ -39,8 +41,9 @@ class EYPMetadata:
     sender_detsis: str = ""                  # Gönderici DETSİS kodu
     
     # Alıcı Kurum
-    receiver: str = ""                       # Alıcı makam (kurum + birim + kişi)
+    receiver: str = ""                       # İlk / Ana alıcı makam
     receiver_detsis: str = ""                # Alıcı DETSİS kodu
+    receivers: list[str] = field(default_factory=list)  # Tüm alıcılar (Dağıtım Listesi)
     
     # İmzacı
     signer_name: str = ""                    # İmzacı adı

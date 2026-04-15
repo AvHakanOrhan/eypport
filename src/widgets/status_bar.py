@@ -47,12 +47,6 @@ class StatusBar(QWidget):
         # Ayırıcı
         layout.addSpacing(16)
         
-        # ═══ ORTA: Teknik Bilgi ═══
-        self.tech_info = QLabel("")
-        self.tech_info.setObjectName("techInfo")
-        self.tech_info.setFont(QFont("Consolas", 8))
-        layout.addWidget(self.tech_info)
-        
         layout.addStretch()
         
         # ═══ SAĞ: Zoom Kontrolleri ═══
@@ -91,7 +85,6 @@ class StatusBar(QWidget):
         
         # Varsayılan durumu ayarla
         self._set_status_icon("shield-alert", "#94A3B8")
-        self._update_tech_info()
     
     def set_signature_status(self, text: str, is_valid: bool = None):
         """İmza durumunu günceller."""
@@ -108,8 +101,8 @@ class StatusBar(QWidget):
             self.status_text.setStyleSheet("color: #94A3B8;")
     
     def set_package_info(self, version: str = "EYP 2.0", size: str = ""):
-        """Paket bilgisini günceller."""
-        self._update_tech_info(version, size)
+        """Paket bilgisini günceller (Artık kullanılmıyor)."""
+        pass
     
     def set_zoom(self, percent: int):
         """Zoom değerini ayarlar (slider'ı günceller)."""
@@ -132,36 +125,7 @@ class StatusBar(QWidget):
         self.zoom_label.setText(f"%{value}")
         self.zoom_changed.emit(value)
     
-    def _update_tech_info(self, version: str = "", size: str = ""):
-        """Teknik bilgi satırını günceller."""
-        mode = "DevMode" if not is_frozen() else "Frozen"
-        
-        parts = [f"Paths: [Paths.py / {mode}]"]
-        
-        # Fallback bilgisi
-        try:
-            from ..core.pdf_exporter import HAS_IMG2PDF, HAS_REPORTLAB
-            if HAS_IMG2PDF:
-                parts.append("Fallback: [img2pdf→reportlab]")
-            elif HAS_REPORTLAB:
-                parts.append("Fallback: [reportlab]")
-            else:
-                parts.append("Fallback: [yok]")
-        except Exception:
-            pass
-        
-        # Önbellek zinciri
-        parts.append("Cache: [Disk > PIL > QPixmap > Processed > Display > Print]")
-        
-        if version:
-            parts.append(f"{version}")
-        if size:
-            parts.append(size)
-        
-        self.tech_info.setText("  |  ".join(parts))
-    
     def reset(self):
         """Durum çubuğunu sıfırlar."""
         self.set_signature_status("Sistem Hazır", None)
-        self._update_tech_info()
         self.set_zoom(100)

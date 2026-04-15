@@ -19,26 +19,25 @@ def main():
         pass
     
     # ── Qt uyarı filtreleme ──
-    os.environ["QT_LOGGING_RULES"] = "qt.qpa.fonts.warning=false"
+    os.environ["QT_LOGGING_RULES"] = "qt.qpa.fonts.warning=false;qt.text.font.db=false;qt.qpa.fonts=false"
     
-    from PySide6.QtWidgets import QApplication
+    # ── High DPI desteği (QApplication öncesinde çağrılmalı) ──
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QFont
-    
+    from PySide6.QtWidgets import QApplication
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+
     # ── QApplication oluştur ──
     app = QApplication(sys.argv)
     app.setApplicationName("EYP-Bak")
     app.setApplicationVersion("1.0.0")
     app.setOrganizationName("EYP-Bak")
     
-    # ── Varsayılan font ──
+    # ── Varsayılan font (Global) ──
+    from PySide6.QtGui import QFont
     default_font = QFont("Segoe UI", 10)
     app.setFont(default_font)
-    
-    # ── High DPI desteği ──
-    app.setHighDpiScaleFactorRoundingPolicy(
-        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-    )
     
     # ── Loglama başlat ──
     from src.utils.file_utils import setup_logging
@@ -49,23 +48,6 @@ def main():
     from src.app import EYPViewerApp
     
     window = EYPViewerApp()
-    
-    # ── Pencere boyutlama (ekranın %80'i veya ayarlardan) ──
-    screen = app.primaryScreen()
-    if screen:
-        screen_geo = screen.availableGeometry()
-        if window.width() < 800:
-            window.resize(
-                int(screen_geo.width() * 0.8),
-                int(screen_geo.height() * 0.8)
-            )
-        # Ekranda ortala (eğer konum ayarlanmamışsa)
-        from src.utils.settings import SettingsManager
-        s = SettingsManager.instance().settings
-        if s.window_x < 0 or s.window_y < 0:
-            x = (screen_geo.width() - window.width()) // 2
-            y = (screen_geo.height() - window.height()) // 2
-            window.move(x, y)
     
     window.show()
     

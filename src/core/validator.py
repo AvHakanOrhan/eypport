@@ -16,23 +16,20 @@ class EYPValidator:
     
     NAMESPACES = [
         'http://e-yazisma.gov.tr/schema/2.0',
+        'http://e-yazisma.gov.tr/schema/2.1',
         'http://e-yazisma.gov.tr/schema/1.0',
+        'urn:dpt:eyazisma:schema:xsd:PaketOzeti-1',
+        'urn:dpt:eyazisma:schema:xsd:PaketOzeti-2',
     ]
     
     def validate_package(self, package: EYPPackage) -> bool:
         """
         Paket bütünlüğünü doğrular.
-        
-        1. paketozeti.xml'deki SHA-512 hash'lerini kontrol eder
-        2. Sonuçları package.is_valid ve package.signature_status'a yazar
-        3. Her dosyanın hash_valid alanını günceller
-        
-        Returns:
-            True: tüm hash'ler geçerli
         """
-        ozet_path = os.path.join(package.extract_path, "paketozeti.xml")
+        # 1. Özet dosyasını bul (Esnek arama)
+        ozet_path = self._find_paket_ozeti(package.extract_path)
         
-        if not os.path.exists(ozet_path):
+        if not ozet_path:
             package.signature_status = "paketozeti.xml bulunamadı"
             package.is_valid = False
             return False
@@ -97,6 +94,22 @@ class EYPValidator:
             package.is_valid = False
             return False
     
+    def _find_paket_ozeti(self, extract_path: str) -> Optional[str]:
+        """paketozeti.xml dosyasını bulur (root'ta veya alt dizinlerde, case-insensitive)."""
+        # 1. Doğrudan root'ta ara (Case-insensitive)
+        target = "paketozeti.xml"
+        for entry in os.listdir(extract_path):
+            if entry.lower() == target:
+                return os.path.join(extract_path, entry)
+        
+        # 2. Rekürsif ara (Bazı paketlerde alt klasörlerde olabiliyor)
+        for root, dirs, files in os.walk(extract_path):
+            for f in files:
+                if f.lower() == target:
+                    return os.path.join(root, f)
+        
+        return None
+
     def _find_dosya_elements(self, root: ET.Element) -> list[tuple[str, str]]:
         """paketozeti.xml'den (yol, hash) çiftlerini çıkarır."""
         results = []

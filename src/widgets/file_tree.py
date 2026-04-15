@@ -62,26 +62,66 @@ class FileTree(QWidget):
         layout.addWidget(self.file_list)
     
     def update_files(self, package: EYPPackage):
-        """Dosya listesini günceller."""
+        """Dosya listesini günceller ve akıllı sıralama uygular."""
         self.file_list.clear()
         self._attachments.clear()
         
-        total = 0
-        
-        # 1. Ana belge (sabitlenmiş, öncelikli)
+        # 1. Tüm ekleri topla ve sırala
+        all_items = []
         if package.main_document:
-            self._add_file_item(package.main_document, is_main=True)
-            self._attachments.append(package.main_document)
-            total += 1
+            all_items.append((package.main_document, True))
         
-        # 2. Ekler
-        for att in package.attachments:
-            self._add_file_item(att, is_main=False)
+        # Diğer ekleri önceliklendirerek sırala
+        sorted_attachments = sorted(
+            package.attachments,
+            key=lambda a: (self._get_sort_priority(a, package), a.name.lower())
+        )
+        
+        for att in sorted_attachments:
+            # Main document zaten eklendiyse tekrar ekleme (bazı paketlerde her iki listede olabilir)
+            if package.main_document and att.path == package.main_document.path:
+                continue
+            all_items.append((att, False))
+            
+        # 2. Listeye ekle
+        for att, is_main in all_items:
+            self._add_file_item(att, is_main=is_main)
             self._attachments.append(att)
-            total += 1
-        
+            
         # Başlık güncelle
-        self.header_label.setText(f"EKLER ({total} Adet)")
+        self.header_label.setText(f"EKLER ({len(all_items)} Adet)")
+
+    def _get_sort_priority(self, attachment: EYPAttachment, package: EYPPackage) -> int:
+        """
+        Dosya sıralama önceliği döndürür (Düşük sayı = Daha üstte).
+        0: Üst Yazı
+        1: PDF, UDF
+        2: Görseller
+        3: Veri/Metin
+        4: Diğer
+        5: Sistem/İmza Dosyaları
+        """
+        # Ana belge kontrolü
+        if package.main_document and attachment.path == package.main_document.path:
+            return 0
+            
+        ext = attachment.name.lower()
+        
+        # Sistem / İmza dosyaları (En son)
+        system_exts = ['.imz', '.rels', '.psm', '.dcp', '.p7s', '.p7m', '.xml.rels']
+        if any(ext.endswith(s) for s in system_exts) or '[content_types].xml' in ext:
+            return 5
+            
+        # Kategorilere göre
+        cat = attachment.category
+        if cat in ['pdf', 'udf']:
+            return 1
+        if cat == 'image':
+            return 2
+        if cat in ['xml', 'text', 'document']:
+            return 3
+            
+        return 4
     
     def _add_file_item(self, attachment: EYPAttachment, is_main: bool = False):
         """Dosya listesine öğe ekler."""

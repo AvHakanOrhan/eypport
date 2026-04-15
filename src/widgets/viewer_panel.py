@@ -13,7 +13,7 @@ from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTabWidget, QTabBar,
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
-    QHBoxLayout, QPushButton, QSizePolicy, QFrame
+    QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit
 )
 from PySide6.QtCore import Signal, Qt, QSize
 from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent
@@ -42,6 +42,8 @@ class PDFGraphicsView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         
         self._zoom_factor = 1.0
+        self._min_zoom_factor = 0.1
+        self._initial_fit_done = False
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self._pixmap_item: Optional[QGraphicsPixmapItem] = None
@@ -63,32 +65,45 @@ class PDFGraphicsView(QGraphicsView):
                 self.resetTransform()
                 self.scale(factor, factor)
                 self._zoom_factor = factor
+                
+                # İlk açılıştaki boyutu minimum sınır olarak belirle
+                if not self._initial_fit_done:
+                    self._min_zoom_factor = factor
+                    self._initial_fit_done = True
+                
                 self._emit_zoom()
     
     def set_zoom(self, percent: int):
         """Zoom değerini yüzde olarak ayarlar."""
         factor = percent / 100.0
+        # Minimum sınırı koru
+        factor = max(self._min_zoom_factor, factor)
+        
         self.resetTransform()
         self.scale(factor, factor)
         self._zoom_factor = factor
+        self._emit_zoom()
     
     def wheelEvent(self, event: QWheelEvent):
-        """Ctrl+Scroll ile zoom."""
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            delta = event.angleDelta().y()
-            if delta > 0:
-                zoom_in = 1.15
-            else:
-                zoom_in = 1 / 1.15
-            
-            self._zoom_factor *= zoom_in
-            self._zoom_factor = max(0.1, min(5.0, self._zoom_factor))
-            
+        """Fare tekerleği ile doğrudan zoom."""
+        delta = event.angleDelta().y()
+        
+        # Zoom hızı (Tekerlek yönüne göre)
+        zoom_step = 1.12 if delta > 0 else (1 / 1.12)
+        
+        new_zoom = self._zoom_factor * zoom_step
+        
+        # Sınırları uygula (İlk açılış boyutundan küçük olmasın, max 5x)
+        new_zoom = max(self._min_zoom_factor, min(5.0, new_zoom))
+        
+        if new_zoom != self._zoom_factor:
+            self._zoom_factor = new_zoom
             self.resetTransform()
             self.scale(self._zoom_factor, self._zoom_factor)
             self._emit_zoom()
-        else:
-            super().wheelEvent(event)
+            
+        # Olayı tüket (Standart scroll'u engellemek için)
+        event.accept()
     
     def _emit_zoom(self):
         """Zoom sinyali gönderir."""
@@ -132,8 +147,8 @@ class DocumentTab(QWidget):
         layout.addWidget(separator)
         
         # ── İçerik alanı ──
-        if self.session.is_pdf:
-            # PDF Görüntüleyici
+        if self.session.is_visual:
+            # Görsel / PDF Görüntüleyici
             self.pdf_view = PDFGraphicsView()
             self.pdf_view.zoom_changed.connect(self.zoom_changed.emit)
             layout.addWidget(self.pdf_view)
@@ -142,18 +157,36 @@ class DocumentTab(QWidget):
             if self.session.has_multiple_pages:
                 nav_bar = self._create_page_nav()
                 layout.addWidget(nav_bar)
+        elif self.session.is_xml or self.session.is_text:
+            # XML / Text Görüntüleyici
+            self.text_view = QPlainTextEdit()
+            self.text_view.setReadOnly(True)
+            self.text_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            self.text_view.setObjectName("xmlViewer")
+            
+            # Font ayarı
+            font = QFont("Consolas", 10)
+            if not font.exactMatch():
+                font = QFont("Courier New", 10)
+            self.text_view.setFont(font)
+            
+            layout.addWidget(self.text_view)
         else:
             # Desteklenmeyen format
             self._show_unsupported(layout)
     
     def _load_content(self):
         """İçeriği yükler."""
-        if self.session.is_pdf:
+        if self.session.is_visual:
             self._render_current_page()
+        elif self.session.is_xml:
+            self.text_view.setPlainText(self.session.get_xml_content())
+        elif self.session.is_text:
+            self.text_view.setPlainText(self.session.get_text_content())
     
     def _render_current_page(self):
-        """Mevcut PDF sayfasını render eder."""
-        if not self.session.is_pdf:
+        """Mevcut PDF/Görsel sayfasını render eder."""
+        if not self.session.is_visual:
             return
         
         pixmap = self.session.get_current_pixmap()
@@ -278,6 +311,12 @@ class DocumentTab(QWidget):
         """Zoom seviyesini ayarlar."""
         if hasattr(self, 'pdf_view'):
             self.pdf_view.set_zoom(percent)
+        elif hasattr(self, 'text_view'):
+            # Text zoom (font size bazlı)
+            font = self.text_view.font()
+            size = max(6, int(10 * (percent / 100.0)))
+            font.setPointSize(size)
+            self.text_view.setFont(font)
     
     def cleanup(self):
         """Kaynakları temizler."""

@@ -42,6 +42,7 @@ QMainWindow {
 
 * {
     font-family: "Segoe UI", sans-serif;
+    font-size: 13px;
 }
 
 /* ── Toolbar ── */
@@ -109,34 +110,25 @@ QToolButton:disabled {
 }
 
 #sectionHeader {
-    color: #64748B;
-    padding: 2px 0px;
+    color: #475569;
+    padding-top: 4px;
+    padding-bottom: 2px;
     letter-spacing: 0.5px;
+    font-size: 10px;
 }
 
-#senderBox {
+#infoValueBox {
     color: #1E293B;
-    padding: 8px;
+    padding: 6px 10px;
     background-color: #F8FAFC;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
-}
-
-#receiverBox {
-    color: #334155;
-    padding: 6px 0px;
+    font-size: 11px;
 }
 
 #infoLabel {
     color: #64748B;
-}
-
-#infoValue {
-    color: #1E293B;
-    padding: 4px 8px;
-    background-color: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    border-radius: 4px;
+    font-size: 10px;
 }
 
 #copyButton {
@@ -151,9 +143,13 @@ QToolButton:disabled {
 }
 
 #subjectLabel {
-    color: #475569;
-    padding: 4px 0px;
-    font-style: italic;
+    color: #1E293B;
+    padding: 8px 10px;
+    background-color: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 6px;
+    line-height: 1.4;
+    font-size: 11px;
 }
 
 #panelSeparator {
@@ -210,11 +206,21 @@ QToolButton:disabled {
     background-color: #FFFFFF;
 }
 
-#viewerHeader {
-    background-color: #F1F5F9;
+#sourceInfoBar {
+    background-color: #F8FAFC;
     color: #64748B;
     border-bottom: 1px solid #E2E8F0;
-    font-size: 9px;
+}
+
+#xmlViewer {
+    background-color: #FFFFFF;
+    border: none;
+    color: #1E293B;
+    padding: 10px;
+}
+
+#unsupportedPanel {
+    background-color: #F8FAFC;
 }
 
 #viewerTabs::pane {
@@ -249,9 +255,18 @@ QTabBar::tab:hover:!selected {
 }
 
 QTabBar::close-button {
-    image: none;
     subcontrol-position: right;
     padding: 2px;
+    margin: 2px;
+    border-radius: 4px;
+}
+
+QTabBar::close-button:hover {
+    background-color: #FEE2E2;
+}
+
+QTabBar::close-button:pressed {
+    background-color: #FECACA;
 }
 
 #sourceInfoBar {
@@ -355,9 +370,9 @@ QTabBar::close-button {
     font-size: 10px;
 }
 
-#techInfo {
-    color: #475569;
-    font-size: 8px;
+#statusText {
+    color: #94A3B8;
+    font-size: 10px;
 }
 
 #zoomButton {
@@ -495,7 +510,7 @@ class EYPViewerApp(QMainWindow):
     └──────────────────────────────────────────┘
     """
     
-    APP_TITLE = "EYP-BAK v1.0 (Açık Kaynak)"
+    APP_TITLE = "EYP-BAK v1.0"
     
     def __init__(self):
         super().__init__()
@@ -520,18 +535,51 @@ class EYPViewerApp(QMainWindow):
         self.setAcceptDrops(True)
     
     def _setup_window(self):
-        """Pencere özelliklerini ayarlar."""
+        """Pencere özelliklerini ve boyutlarını ayarlar (Ekran sınırlarını korur)."""
         self.setWindowTitle(self.APP_TITLE)
         self.setMinimumSize(1000, 650)
         
-        # Ayarlardan pencere boyutunu al
+        # Ayarları al
         s = self._settings.settings
+        
+        # Ekran bilgilerini al (Kullanılabilir alan: Taskbarsız)
+        screen = QApplication.primaryScreen()
+        screen_geo = screen.availableGeometry() if screen else None
+        
         if s.window_maximized:
             self.showMaximized()
         else:
-            self.resize(s.window_width, s.window_height)
-            if s.window_x >= 0 and s.window_y >= 0:
-                self.move(s.window_x, s.window_y)
+            # Önce varsayılan veya kaydedilmiş boyutu ayarla
+            w, h = s.window_width, s.window_height
+            
+            # Ekran sınırlarına göre güvenli sığdırma (Safe Fit)
+            if screen_geo:
+                # Eğer pencere ekrandan büyükse küçült (%90 sınırına çek)
+                max_w = int(screen_geo.width() * 0.95)
+                max_h = int(screen_geo.height() * 0.95)
+                
+                w = min(w, max_w)
+                h = min(h, max_h)
+                
+                # Minimum boyut kontrolü
+                w = max(w, 1000)
+                h = max(h, 650)
+                
+                self.resize(w, h)
+                
+                # Konumlandırma
+                if s.window_x >= 0 and s.window_y >= 0:
+                    # Kayıtlı konumu ekran sınırlarına çek
+                    x = max(screen_geo.left(), min(s.window_x, screen_geo.right() - w))
+                    y = max(screen_geo.top(), min(s.window_y, screen_geo.bottom() - h))
+                    self.move(x, y)
+                else:
+                    # Ekranda ortala
+                    x = screen_geo.left() + (screen_geo.width() - w) // 2
+                    y = screen_geo.top() + (screen_geo.height() - h) // 2
+                    self.move(x, y)
+            else:
+                self.resize(w, h)
         
         # Uygulama ikonu
         self.setWindowIcon(get_icon("file-text", "#1565C0", 32))
@@ -671,8 +719,9 @@ class EYPViewerApp(QMainWindow):
     
     def _update_ui_for_package(self, package: EYPPackage):
         """Paket verisi ile tüm UI bileşenlerini günceller."""
-        # Pencere başlığı
-        self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}")
+        # Pencere başlığı (Dosya Adı + EYP Versiyonu)
+        version_suffix = f" [EYP {package.metadata.version}]" if package.metadata.version else ""
+        self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
         
         # Metadata paneli
         self.metadata_panel.update_data(package)
@@ -703,8 +752,6 @@ class EYPViewerApp(QMainWindow):
             self.status_bar.set_signature_status(f"[OK] {status_text}", True)
         else:
             self.status_bar.set_signature_status(status_text, False)
-        
-        self.status_bar.set_package_info(package.version, package.total_size_display)
     
     def _on_file_selected(self, attachment: EYPAttachment):
         """Metadata panelinden dosya seçildiğinde."""

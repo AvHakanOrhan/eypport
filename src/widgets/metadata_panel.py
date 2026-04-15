@@ -15,14 +15,65 @@ EYP 2.0 standart alanları:
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QHBoxLayout,
     QFrame, QPushButton, QScrollArea, QSizePolicy,
-    QApplication, QToolTip
+    QApplication, QToolTip, QDialog, QListWidget, QListWidgetItem,
+    QDialogButtonBox, QAbstractItemView
 )
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QFont, QCursor
 
 from ..core.models import EYPPackage
 from ..utils.lucide_icons import get_icon
+from ..utils.file_utils import format_eyp_date
 from .file_tree import FileTree
+
+
+class ReceiversDialog(QDialog):
+    """Tüm alıcıları listeler."""
+    def __init__(self, receivers: list[str], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Dağıtım Listesi (Tüm Alıcılar)")
+        self.setMinimumSize(500, 400)
+        self.setModal(True)
+        
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(10)
+        
+        header = QLabel(f"Bu pakette toplam {len(receivers)} alıcı bulunuyor:")
+        header.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        header.setStyleSheet("color: #1E293B;")
+        layout.addWidget(header)
+        
+        self.list_widget = QListWidget()
+        self.list_widget.setObjectName("receiversList")
+        self.list_widget.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.list_widget.setStyleSheet("""
+            QListWidget {
+                border: 1px solid #E2E8F0;
+                border-radius: 8px;
+                background-color: #FFFFFF;
+                padding: 5px;
+            }
+            QListWidget::item {
+                padding: 10px;
+                border-bottom: 1px solid #F1F5F9;
+                color: #334155;
+            }
+            QListWidget::item:selected {
+                background-color: #EFF6FF;
+                color: #1E40AF;
+            }
+        """)
+        
+        for r in receivers:
+            item = QListWidgetItem(r)
+            self.list_widget.addItem(item)
+            
+        layout.addWidget(self.list_widget)
+        
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        buttons.accepted.connect(self.accept)
+        layout.addWidget(buttons)
 
 
 class MetadataPanel(QWidget):
@@ -30,7 +81,7 @@ class MetadataPanel(QWidget):
     
     file_selected = Signal(object)  # EYPAttachment
     
-    PANEL_WIDTH = 300
+    PANEL_WIDTH = 420
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,6 +90,29 @@ class MetadataPanel(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self._setup_ui()
     
+    def _update_urgency_ui(self, urgency: str):
+        """İvedilik durumuna göre badge stilini günceller."""
+        text = urgency or "Normal"
+        self.urgency_badge.setText(text.upper())
+        self.urgency_badge.setVisible(True)
+        
+        # Stil belirle
+        style_base = "padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 10px; color: white;"
+        
+        lower_text = text.lower()
+        if any(x in lower_text for x in ["acele", "ivedi", "çak ivedi", "ivedi", "acl", "ivd", "civ"]):
+            color = "#F59E0B" # Amber (Normal acele)
+            if "çok" in lower_text or "civ" in lower_text:
+                color = "#DC2626" # Koyu Kırmızı (Çok ivedi)
+            self.urgency_badge.setStyleSheet(f"{style_base} background-color: {color};")
+        else:
+            # Normal durumlar için gizleyelim veya gri yapalım
+            # Kullanıcı her zaman görmek istemeyebilir, sadece önemliyse öne çıkaralım
+            if lower_text == "normal":
+                self.urgency_badge.setVisible(False)
+            else:
+                self.urgency_badge.setStyleSheet(f"{style_base} background-color: #94A3B8; color: #FFFFFF;")
+
     def _setup_ui(self):
         # Scroll area ile sarmalayalım (çok fazla metadata olabilir)
         scroll = QScrollArea()
@@ -49,114 +123,63 @@ class MetadataPanel(QWidget):
         
         inner = QWidget()
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(12, 12, 12, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(10, 8, 10, 4)
+        layout.setSpacing(4)
         
         # ═══════════════════════════════════════
-        # GÖNDEREN BÖLÜMÜ (Gönderici Kurum)
+        # METADATA BİLGİLERİ (Grup)
         # ═══════════════════════════════════════
-        gonderilen_header = self._create_section_header("GÖNDEREN")
-        layout.addWidget(gonderilen_header)
         
-        # Gönderen makam kutusu
-        self.sender_label = QLabel("—")
-        self.sender_label.setObjectName("senderBox")
-        self.sender_label.setWordWrap(True)
-        font_sender = QFont("Segoe UI", 12, QFont.Weight.DemiBold)
-        self.sender_label.setFont(font_sender)
-        self.sender_label.setMinimumHeight(36)
-        layout.addWidget(self.sender_label)
+        # 1. GÖNDEREN
+        self.sender_label, _ = self._add_info_block(layout, "GÖNDEREN", "senderBox")
+
+        # 2. ALICI
+        self.receiver_label, self.more_alici_btn = self._add_info_block(
+            layout, "ALICI", "receiverBox", is_more_btn=True
+        )
+        self.more_alici_btn.clicked.connect(self._show_receivers_dialog)
         
-        # Gönderici DETSİS kodu
-        self.sender_detsis_label = QLabel("")
-        self.sender_detsis_label.setObjectName("detsisLabel")
-        self.sender_detsis_label.setFont(QFont("Consolas", 8))
-        self.sender_detsis_label.setVisible(False)
-        layout.addWidget(self.sender_detsis_label)
+        # 3. KONU (Single box fix)
+        konu_header = QLabel("KONU")
+        konu_header.setObjectName("sectionHeader")
+        layout.addWidget(konu_header)
         
-        # ── Belge ID (UUID) — Kopyalanabilir ──
-        belge_id_row = QHBoxLayout()
-        belge_id_header = QLabel("Belge ID")
-        belge_id_header.setObjectName("infoLabel")
-        belge_id_header.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        belge_id_header.setFixedWidth(55)
-        belge_id_row.addWidget(belge_id_header)
+        self.subject_label = QLabel("—")
+        self.subject_label.setObjectName("subjectLabel")
+        self.subject_label.setWordWrap(True)
+        self.subject_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.subject_label)
         
-        self.belge_id_value = QLabel("—")
-        self.belge_id_value.setObjectName("belgeIdValue")
-        self.belge_id_value.setFont(QFont("Consolas", 8))
-        self.belge_id_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.belge_id_value.setWordWrap(True)
-        belge_id_row.addWidget(self.belge_id_value, 1)
-        
-        self.copy_id_btn = QPushButton()
-        self.copy_id_btn.setIcon(get_icon("copy", "#94A3B8", 12))
-        self.copy_id_btn.setFixedSize(20, 20)
-        self.copy_id_btn.setToolTip("Belge ID kopyala")
-        self.copy_id_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_id_btn.setObjectName("copyButton")
+        # 4. BELGE ID
+        self.belge_id_value, self.copy_id_btn = self._add_info_block(
+            layout, "BELGE ID", "belgeIdValue", is_copyable=True, is_horizontal=True
+        )
         self.copy_id_btn.clicked.connect(self._copy_belge_id)
-        belge_id_row.addWidget(self.copy_id_btn)
         
-        layout.addLayout(belge_id_row)
-        
-        # ── Sayı satırı (Evrak Sayısı — Kopyalanabilir) ──
-        sayi_row = QHBoxLayout()
-        sayi_label = QLabel("Sayı")
-        sayi_label.setObjectName("infoLabel")
-        sayi_label.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        sayi_label.setFixedWidth(55)
-        sayi_row.addWidget(sayi_label)
-        
-        self.sayi_value = QLabel("—")
-        self.sayi_value.setObjectName("infoValue")
-        self.sayi_value.setFont(QFont("Segoe UI", 11))
-        self.sayi_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        sayi_row.addWidget(self.sayi_value, 1)
-        
-        self.copy_sayi_btn = QPushButton()
-        self.copy_sayi_btn.setIcon(get_icon("copy", "#94A3B8", 12))
-        self.copy_sayi_btn.setFixedSize(20, 20)
-        self.copy_sayi_btn.setToolTip("Sayiyi kopyala")
-        self.copy_sayi_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_sayi_btn.setObjectName("copyButton")
-        self.copy_sayi_btn.clicked.connect(self._copy_sayi)
-        sayi_row.addWidget(self.copy_sayi_btn)
-        
-        layout.addLayout(sayi_row)
-        
-        # ── Tarih satırı ──
+        # 5. TARİH ve İVEDİLİK (Aynı Satırda)
         tarih_row = QHBoxLayout()
-        tarih_label = QLabel("Tarih")
-        tarih_label.setObjectName("infoLabel")
-        tarih_label.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        tarih_label.setFixedWidth(55)
-        tarih_row.addWidget(tarih_label)
+        tarih_row.setSpacing(10)
         
-        self.tarih_value = QLabel("—")
-        self.tarih_value.setObjectName("infoValue")
-        self.tarih_value.setFont(QFont("Segoe UI", 11))
-        tarih_row.addWidget(self.tarih_value, 1)
-        tarih_row.addSpacing(20)  # Kopyala butonu ile hizalama
+        self.tarih_value, _ = self._add_info_block(
+            tarih_row, "TARİH", "tarihValue", is_horizontal=True
+        )
         
-        layout.addLayout(tarih_row)
-        
-        # ── İvedilik rozeti ──
         self.urgency_badge = QLabel("NORMAL")
         self.urgency_badge.setObjectName("urgencyBadge")
         self.urgency_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.urgency_badge.setFixedHeight(22)
-        self.urgency_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.urgency_badge.setVisible(False)  # Sadece Acele/Günlü durumda göster
-        layout.addWidget(self.urgency_badge)
+        self.urgency_badge.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        self.urgency_badge.setVisible(False)
+        tarih_row.addWidget(self.urgency_badge)
         
-        # ── Konu ──
-        self.subject_label = QLabel("")
-        self.subject_label.setObjectName("subjectLabel")
-        self.subject_label.setWordWrap(True)
-        self.subject_label.setFont(QFont("Segoe UI", 9))
-        self.subject_label.setVisible(False)
-        layout.addWidget(self.subject_label)
+        layout.addLayout(tarih_row)
+
+        # 6. SAYI
+        self.sayi_value, self.copy_sayi_btn = self._add_info_block(
+            layout, "SAYI", "sayiValue", is_copyable=True, is_horizontal=True
+        )
+        self.copy_sayi_btn.clicked.connect(self._copy_sayi)
+
         
         # ── Ayırıcı ──
         separator = QFrame()
@@ -172,31 +195,6 @@ class MetadataPanel(QWidget):
         self.file_tree.file_clicked.connect(self.file_selected.emit)
         layout.addWidget(self.file_tree, 1)  # stretch=1 ile esnek
         
-        # ── Ayırıcı ──
-        separator2 = QFrame()
-        separator2.setFrameShape(QFrame.Shape.HLine)
-        separator2.setObjectName("panelSeparator")
-        layout.addWidget(separator2)
-        
-        # ═══════════════════════════════════════
-        # ALICI BÖLÜMÜ
-        # ═══════════════════════════════════════
-        alici_header = self._create_section_header("Evrakı Gönderen")
-        layout.addWidget(alici_header)
-        
-        self.receiver_label = QLabel("—")
-        self.receiver_label.setObjectName("receiverBox")
-        self.receiver_label.setWordWrap(True)
-        self.receiver_label.setFont(QFont("Segoe UI", 10))
-        layout.addWidget(self.receiver_label)
-        
-        # Alıcı DETSİS kodu
-        self.receiver_detsis_label = QLabel("")
-        self.receiver_detsis_label.setObjectName("detsisLabel")
-        self.receiver_detsis_label.setFont(QFont("Consolas", 8))
-        self.receiver_detsis_label.setVisible(False)
-        layout.addWidget(self.receiver_detsis_label)
-        
         # Scroll area'yı ana layout'a ekle
         scroll.setWidget(inner)
         
@@ -204,90 +202,140 @@ class MetadataPanel(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.addWidget(scroll)
     
-    def _create_section_header(self, text: str) -> QLabel:
-        """Bölüm başlığı oluşturur."""
-        label = QLabel(text)
-        label.setObjectName("sectionHeader")
-        label.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        label.setFixedHeight(22)
-        return label
+    def _add_info_block(self, parent_layout, label_text, object_name, is_copyable=False, is_horizontal=False, is_more_btn=False):
+        """Uniform bir bilgi bloğu oluşturur: Etiket + Kutu (Değer)."""
+        target_layout = parent_layout
+        if is_horizontal:
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(10)
+            
+            # Etiket (Yatay modda sonuna : eklenir)
+            header = QLabel(f"{label_text} :")
+            header.setObjectName("sectionHeader")
+            header.setFixedWidth(80) # Hizalama için sabit genişlik
+            row_layout.addWidget(header)
+            
+            target_layout = row_layout
+            parent_layout.addWidget(row_widget)
+        else:
+            # Dikey Etiket (Üstte Link/Buton desteği ile)
+            header_row = QWidget()
+            h_layout = QHBoxLayout(header_row)
+            h_layout.setContentsMargins(0, 0, 0, 0)
+            h_layout.setSpacing(4)
+            
+            header = QLabel(label_text)
+            header.setObjectName("sectionHeader")
+            h_layout.addWidget(header)
+            
+            more_btn = None
+            if is_more_btn:
+                h_layout.addStretch()
+                more_btn = QPushButton("")
+                more_btn.setObjectName("moreLinkButton")
+                more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                more_btn.setFixedHeight(18)
+                more_btn.setVisible(False)
+                # Link stili
+                more_btn.setStyleSheet("""
+                    QPushButton { 
+                        color: #2563EB; border: none; background: transparent; 
+                        font-size: 10px; font-weight: bold; text-decoration: underline;
+                    }
+                    QPushButton:hover { color: #1D4ED8; }
+                """)
+                h_layout.addWidget(more_btn)
+
+            parent_layout.addWidget(header_row)
+        
+        # Değer Kutusu
+        container = QFrame()
+        container.setObjectName("infoValueBox")
+        container_layout = QHBoxLayout(container)
+        container_layout.setContentsMargins(6, 4, 6, 4)
+        container_layout.setSpacing(4)
+        
+        value_label = QLabel("—")
+        value_label.setObjectName(object_name)
+        value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        container_layout.addWidget(value_label, 1)
+        
+        action_btn = None
+        if is_copyable:
+            action_btn = QPushButton()
+            action_btn.setIcon(get_icon("copy", "#94A3B8", 12))
+            action_btn.setFixedSize(18, 18)
+            action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            action_btn.setObjectName("copyButton")
+            container_layout.addWidget(action_btn)
+        
+        target_layout.addWidget(container)
+        
+        # more_btn dikey modda header_row içindedir, is_more_btn ise onu döndür
+        if is_more_btn:
+             return value_label, more_btn
+             
+        return value_label, action_btn
     
     def update_data(self, package: EYPPackage):
         """Paket verileriyle metadata panelini günceller."""
         meta = package.metadata
         
-        # ── Gönderen (resimde üstte) ──
-        # Alici kurum bilgisi gönderilen kurumu temsil eder
-        self.sender_label.setText(meta.receiver or "—")
+        # ── Gönderen ve Alıcı ──
+        self.sender_label.setText(meta.sender or "—")
+        self.receiver_label.setText(meta.receiver or "—")
         
-        # Gönderen DETSİS
-        if meta.receiver_detsis:
-            self.sender_detsis_label.setText(f"DETSİS: {meta.receiver_detsis}")
-            self.sender_detsis_label.setVisible(True)
+        # Çoklu alıcı kontrolü
+        self._current_receivers = meta.receivers
+        if len(meta.receivers) > 1:
+            self.more_alici_btn.setText(f"+{len(meta.receivers) - 1} alıcı daha")
+            self.more_alici_btn.setVisible(True)
         else:
-            self.sender_detsis_label.setVisible(False)
+            self.more_alici_btn.setVisible(False)
         
-        # ── Belge ID (UUID) ──
-        if meta.document_id:
-            self.belge_id_value.setText(meta.document_id)
-        else:
-            self.belge_id_value.setText("—")
-        
-        # ── Sayı ve Tarih ──
+        # ── Belge ID, Sayı ve Tarih ──
+        self.belge_id_value.setText(meta.document_id or "—")
         self.sayi_value.setText(meta.document_no or "—")
-        self.tarih_value.setText(meta.date or "—")
         
-        # ── İvedilik ──
-        urgency = meta.urgency.lower() if meta.urgency else "normal"
-        if "acele" in urgency:
-            self.urgency_badge.setText("ACELE")
-            self.urgency_badge.setStyleSheet(
-                "background-color: #FEE2E2; color: #DC2626; "
-                "border-radius: 4px; padding: 2px 8px;"
-            )
-            self.urgency_badge.setVisible(True)
-        elif "gunlu" in urgency or "günlü" in urgency:
-            self.urgency_badge.setText("GUNLU")
-            self.urgency_badge.setStyleSheet(
-                "background-color: #FEF3C7; color: #D97706; "
-                "border-radius: 4px; padding: 2px 8px;"
-            )
-            self.urgency_badge.setVisible(True)
-        else:
-            self.urgency_badge.setVisible(False)
+        # Tarih formatlama
+        self.tarih_value.setText(format_eyp_date(meta.date))
+        # ── İvedilik (Urgency) UI ──
+        self._update_urgency_ui(meta.urgency)
         
         # ── Konu ──
         if meta.subject:
-            self.subject_label.setText(f"Konu: {meta.subject}")
+            self.subject_label.setText(meta.subject)
             self.subject_label.setVisible(True)
         else:
-            self.subject_label.setVisible(False)
+            self.subject_label.setText("—")
+            self.subject_label.setVisible(True)
         
         # ── Dosya listesi (Ekler) ──
         self.file_tree.update_files(package)
         
-        # ── Evrakı Gönderen (gönderici kurum) ──
-        self.receiver_label.setText(meta.sender or "—")
-        
-        # Gönderici DETSİS
-        if meta.sender_detsis:
-            self.receiver_detsis_label.setText(f"DETSİS: {meta.sender_detsis}")
-            self.receiver_detsis_label.setVisible(True)
-        else:
-            self.receiver_detsis_label.setVisible(False)
+        # ── Alıcı (Evrakın ulaştığı makam/kişi) ──
+        self.receiver_label.setText(meta.receiver or "—")
     
     def clear_data(self):
         """Paneli temizler."""
         self.sender_label.setText("—")
-        self.sender_detsis_label.setVisible(False)
+        self.receiver_label.setText("—")
+        self.more_alici_btn.setVisible(False)
+        self._current_receivers = []
         self.belge_id_value.setText("—")
         self.sayi_value.setText("—")
         self.tarih_value.setText("—")
         self.urgency_badge.setVisible(False)
-        self.subject_label.setVisible(False)
+        self.subject_label.setText("—")
         self.file_tree.clear_files()
-        self.receiver_label.setText("—")
-        self.receiver_detsis_label.setVisible(False)
+    
+    def _show_receivers_dialog(self):
+        """Tüm alıcıları gösteren dialogu açar."""
+        if hasattr(self, '_current_receivers') and self._current_receivers:
+            dialog = ReceiversDialog(self._current_receivers, self)
+            dialog.exec()
     
     def _copy_belge_id(self):
         """Belge ID'yi panoya kopyalar."""

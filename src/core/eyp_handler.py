@@ -99,25 +99,48 @@ class EYPHandler:
                 # Tüm dosyalar listesine ekle
                 package.all_files.append(attachment)
                 
-                # Ana belge tespiti
+                # Ana belge tespiti (Üst Yazı)
                 lower_name = file_name.lower()
-                is_root_level = (root == extract_path)
+                rel_lower = rel_path.lower().replace("\\", "/")
                 
-                if lower_name == "ustyazi.pdf":
+                # 1. Tam eşleşme veya spesifik klasör: ustyazi.pdf veya UstYazi/ klasörü
+                if lower_name in ["ustyazi.pdf", "ust_yazi.pdf"]:
                     package.main_document = attachment
-                elif (is_root_level and lower_name.endswith(".pdf") and 
-                      package.main_document is None):
-                    # Fallback: root dizindeki ilk PDF
+                elif "ustyazi/" in rel_lower and lower_name.endswith(".pdf") and package.main_document is None:
                     package.main_document = attachment
-                elif self._is_attachment_folder(root, extract_path):
-                    # Ekler klasöründeki dosyalar
-                    package.attachments.append(attachment)
-                elif (not is_root_level and 
+                # 2. Üstveri klasöründeki ilk PDF (Bazen buraya da konur)
+                elif "ustveri/" in rel_lower and lower_name.endswith(".pdf") and package.main_document is None:
+                    package.main_document = attachment
+                # 3. Root dizindeki ilk PDF (başka ana belge bulunamadıysa)
+                elif (os.path.dirname(rel_path) == "." or os.path.dirname(rel_path) == "") and lower_name.endswith(".pdf") and \
+                      package.main_document is None:
+                    package.main_document = attachment
+                
+                # 4. Ekler klasöründeki dosyalar
+                if self._is_attachment_folder(root, extract_path):
+                    # Eğer bu dosya henüz main_document olarak seçilmediyse ek olarak ekle
+                    if attachment != package.main_document:
+                        package.attachments.append(attachment)
+                # 5. Alt dizindeki XML olmayan diğer dosyalar (ama Ustveri'de değilse) -> ek
+                elif (not os.path.dirname(rel_path) == "" and 
                       not lower_name.endswith('.xml') and
-                      lower_name != "ustyazi.pdf"):
-                    # Alt dizindeki XML olmayan diğer dosyalar → ek
+                      "ustveri" not in rel_lower and
+                      attachment != package.main_document):
                     package.attachments.append(attachment)
         
+        # ── 7. Ekleri Sırala ──
+        # PDF ve UDF'yi başa çek, sonra diğerleri (alfabetik)
+        def sort_key(att: EYPAttachment):
+            # Öncelik sırası: 0=PDF, 1=UDF, 2=Diğer
+            if att.category == 'pdf':
+                prio = 0
+            elif att.category == 'udf':
+                prio = 1
+            else:
+                prio = 2
+            return (prio, att.name.lower())
+            
+        package.attachments.sort(key=sort_key)
         package.attachment_count = len(package.attachments)
     
     def _is_attachment_folder(self, current_dir: str, extract_root: str) -> bool:
