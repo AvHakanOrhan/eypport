@@ -1,0 +1,383 @@
+"""
+viewer_panel.py — Ana Görüntüleme Sahnesi
+
+Sekmeli belge görüntüleyici:
+- QTabWidget ile çoklu belge desteği
+- QGraphicsView ile PDF render
+- Kaynak bilgi satırı
+- Desteklenmeyen formatlar için bilgilendirme
+"""
+
+from typing import Optional
+
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QTabWidget, QTabBar,
+    QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
+    QHBoxLayout, QPushButton, QSizePolicy, QFrame
+)
+from PySide6.QtCore import Signal, Qt, QSize
+from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent
+
+from ..core.document_session import DocumentSession
+from ..core.models import EYPAttachment, EYPPackage
+from ..utils.lucide_icons import get_icon, get_pixmap
+
+
+class PDFGraphicsView(QGraphicsView):
+    """PDF sayfa görüntüleme — zoom ve pan destekli."""
+    
+    zoom_changed = Signal(int)  # yüzde
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("pdfView")
+        self.setRenderHints(
+            self.renderHints() |
+            self.renderHints().__class__.Antialiasing |
+            self.renderHints().__class__.SmoothPixmapTransform
+        )
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        
+        self._zoom_factor = 1.0
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self._pixmap_item: Optional[QGraphicsPixmapItem] = None
+    
+    def set_pixmap(self, pixmap: QPixmap):
+        """Sayfayı görüntüler."""
+        self._scene.clear()
+        self._pixmap_item = self._scene.addPixmap(pixmap)
+        self._scene.setSceneRect(pixmap.rect().toRectF())
+        self.fit_to_width()
+    
+    def fit_to_width(self):
+        """Genişliğe sığdır."""
+        if self._pixmap_item:
+            scene_rect = self._scene.sceneRect()
+            view_width = self.viewport().width()
+            if scene_rect.width() > 0:
+                factor = view_width / scene_rect.width()
+                self.resetTransform()
+                self.scale(factor, factor)
+                self._zoom_factor = factor
+                self._emit_zoom()
+    
+    def set_zoom(self, percent: int):
+        """Zoom değerini yüzde olarak ayarlar."""
+        factor = percent / 100.0
+        self.resetTransform()
+        self.scale(factor, factor)
+        self._zoom_factor = factor
+    
+    def wheelEvent(self, event: QWheelEvent):
+        """Ctrl+Scroll ile zoom."""
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta > 0:
+                zoom_in = 1.15
+            else:
+                zoom_in = 1 / 1.15
+            
+            self._zoom_factor *= zoom_in
+            self._zoom_factor = max(0.1, min(5.0, self._zoom_factor))
+            
+            self.resetTransform()
+            self.scale(self._zoom_factor, self._zoom_factor)
+            self._emit_zoom()
+        else:
+            super().wheelEvent(event)
+    
+    def _emit_zoom(self):
+        """Zoom sinyali gönderir."""
+        percent = int(self._zoom_factor * 100)
+        self.zoom_changed.emit(percent)
+    
+    def clear_view(self):
+        """Görünümü temizler."""
+        self._scene.clear()
+        self._pixmap_item = None
+
+
+class DocumentTab(QWidget):
+    """Tek bir belge sekmesi — kaynak bilgisi + PDF görüntüleyici."""
+    
+    zoom_changed = Signal(int)
+    
+    def __init__(self, session: DocumentSession, parent=None):
+        super().__init__(parent)
+        self.session = session
+        self._setup_ui()
+        self._load_content()
+    
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        
+        # ── Üst: Kaynak bilgi satırı ──
+        self.info_bar = QLabel(self.session.source_info)
+        self.info_bar.setObjectName("sourceInfoBar")
+        self.info_bar.setFont(QFont("Consolas", 9))
+        self.info_bar.setFixedHeight(24)
+        self.info_bar.setContentsMargins(12, 0, 12, 0)
+        layout.addWidget(self.info_bar)
+        
+        # Ayırıcı
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setObjectName("viewerSeparator")
+        layout.addWidget(separator)
+        
+        # ── İçerik alanı ──
+        if self.session.is_pdf:
+            # PDF Görüntüleyici
+            self.pdf_view = PDFGraphicsView()
+            self.pdf_view.zoom_changed.connect(self.zoom_changed.emit)
+            layout.addWidget(self.pdf_view)
+            
+            # ── Alt: Sayfa navigasyonu (çok sayfalı PDF'ler için) ──
+            if self.session.has_multiple_pages:
+                nav_bar = self._create_page_nav()
+                layout.addWidget(nav_bar)
+        else:
+            # Desteklenmeyen format
+            self._show_unsupported(layout)
+    
+    def _load_content(self):
+        """İçeriği yükler."""
+        if self.session.is_pdf:
+            self._render_current_page()
+    
+    def _render_current_page(self):
+        """Mevcut PDF sayfasını render eder."""
+        if not self.session.is_pdf:
+            return
+        
+        pixmap = self.session.get_current_pixmap()
+        if pixmap:
+            self.pdf_view.set_pixmap(pixmap)
+            
+            # Sayfa bilgisini güncelle
+            if hasattr(self, 'page_label'):
+                self.page_label.setText(
+                    f"Sayfa {self.session.current_page + 1} / {self.session.total_pages}"
+                )
+    
+    def _create_page_nav(self) -> QWidget:
+        """Sayfa navigasyon barı."""
+        nav = QWidget()
+        nav.setObjectName("pageNavBar")
+        nav.setFixedHeight(32)
+        
+        layout = QHBoxLayout(nav)
+        layout.setContentsMargins(8, 2, 8, 2)
+        layout.setSpacing(4)
+        
+        layout.addStretch()
+        
+        # İlk sayfa
+        btn_first = QPushButton("⟨⟨")
+        btn_first.setFixedSize(28, 24)
+        btn_first.clicked.connect(self._go_first)
+        layout.addWidget(btn_first)
+        
+        # Önceki
+        btn_prev = QPushButton("⟨")
+        btn_prev.setFixedSize(28, 24)
+        btn_prev.clicked.connect(self._go_prev)
+        layout.addWidget(btn_prev)
+        
+        # Sayfa bilgisi
+        self.page_label = QLabel(
+            f"Sayfa {self.session.current_page + 1} / {self.session.total_pages}"
+        )
+        self.page_label.setFont(QFont("Segoe UI", 9))
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.page_label.setFixedWidth(120)
+        layout.addWidget(self.page_label)
+        
+        # Sonraki
+        btn_next = QPushButton("⟩")
+        btn_next.setFixedSize(28, 24)
+        btn_next.clicked.connect(self._go_next)
+        layout.addWidget(btn_next)
+        
+        # Son sayfa
+        btn_last = QPushButton("⟩⟩")
+        btn_last.setFixedSize(28, 24)
+        btn_last.clicked.connect(self._go_last)
+        layout.addWidget(btn_last)
+        
+        layout.addStretch()
+        
+        return nav
+    
+    def _go_first(self):
+        if self.session.first_page():
+            self._render_current_page()
+    
+    def _go_prev(self):
+        if self.session.prev_page():
+            self._render_current_page()
+    
+    def _go_next(self):
+        if self.session.next_page():
+            self._render_current_page()
+    
+    def _go_last(self):
+        if self.session.last_page():
+            self._render_current_page()
+    
+    def _show_unsupported(self, layout: QVBoxLayout):
+        """Desteklenmeyen format bildirimi."""
+        container = QWidget()
+        container.setObjectName("unsupportedPanel")
+        
+        v_layout = QVBoxLayout(container)
+        v_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v_layout.setSpacing(12)
+        
+        icon_label = QLabel()
+        icon_label.setPixmap(get_pixmap("file", "#94A3B8", 64))
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v_layout.addWidget(icon_label)
+        
+        msg = QLabel(f"'{self.session.file_name}' için önizleme desteklenmiyor.")
+        msg.setFont(QFont("Segoe UI", 14, QFont.Weight.DemiBold))
+        msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v_layout.addWidget(msg)
+        
+        hint = QLabel("Dosyayı harici bir uygulama ile açabilirsiniz.")
+        hint.setFont(QFont("Segoe UI", 11))
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        v_layout.addWidget(hint)
+        
+        open_btn = QPushButton("  Harici Uygulamada Aç")
+        open_btn.setIcon(get_icon("external-link", "#FFFFFF", 16))
+        open_btn.setObjectName("externalOpenButton")
+        open_btn.setFixedSize(220, 38)
+        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+        open_btn.clicked.connect(self._open_external)
+        v_layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        
+        layout.addWidget(container)
+    
+    def _open_external(self):
+        """Dosyayı harici uygulamada açar."""
+        import os
+        try:
+            os.startfile(self.session.file_path)
+        except Exception as e:
+            print(f"[ViewerPanel] Harici açma hatası: {e}")
+    
+    def set_zoom(self, percent: int):
+        """Zoom seviyesini ayarlar."""
+        if hasattr(self, 'pdf_view'):
+            self.pdf_view.set_zoom(percent)
+    
+    def cleanup(self):
+        """Kaynakları temizler."""
+        if hasattr(self, 'pdf_view'):
+            self.pdf_view.clear_view()
+        self.session.close()
+
+
+class ViewerPanel(QWidget):
+    """Sekmeli belge görüntüleyici panel."""
+    
+    zoom_changed = Signal(int)
+    tab_count_changed = Signal(int)
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("viewerPanel")
+        self._sessions: dict[int, DocumentSession] = {}
+        self._setup_ui()
+    
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        
+        # Sekme widget'ı
+        self.tab_widget = QTabWidget()
+        self.tab_widget.setObjectName("viewerTabs")
+        self.tab_widget.setTabsClosable(True)
+        self.tab_widget.setMovable(True)
+        self.tab_widget.setDocumentMode(True)
+        self.tab_widget.tabCloseRequested.connect(self._close_tab)
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
+        layout.addWidget(self.tab_widget)
+    
+    def open_document(self, attachment: EYPAttachment, package: EYPPackage) -> int:
+        """
+        Belgeyi yeni sekmede açar.
+        
+        Returns:
+            Sekme indeksi
+        """
+        # Zaten açık mı kontrol et
+        for tab_idx in range(self.tab_widget.count()):
+            tab = self.tab_widget.widget(tab_idx)
+            if isinstance(tab, DocumentTab) and tab.session.file_path == attachment.path:
+                self.tab_widget.setCurrentIndex(tab_idx)
+                return tab_idx
+        
+        # Yeni oturum oluştur
+        session = DocumentSession(attachment, package)
+        
+        # Yeni sekme oluştur
+        doc_tab = DocumentTab(session)
+        doc_tab.zoom_changed.connect(self.zoom_changed.emit)
+        
+        # Sekme başlığı
+        tab_title = session.tab_title
+        tab_index = self.tab_widget.addTab(doc_tab, tab_title)
+        
+        # Aktif sekme yap
+        self.tab_widget.setCurrentIndex(tab_index)
+        self.tab_count_changed.emit(self.tab_widget.count())
+        
+        return tab_index
+    
+    def _close_tab(self, index: int):
+        """Sekmeyi kapatır."""
+        tab = self.tab_widget.widget(index)
+        if isinstance(tab, DocumentTab):
+            tab.cleanup()
+        
+        self.tab_widget.removeTab(index)
+        self.tab_count_changed.emit(self.tab_widget.count())
+    
+    def _on_tab_changed(self, index: int):
+        """Aktif sekme değiştiğinde."""
+        tab = self.tab_widget.widget(index)
+        if isinstance(tab, DocumentTab) and hasattr(tab, 'pdf_view'):
+            # Zoom'u senkronize et
+            pass
+    
+    def close_all_tabs(self):
+        """Tüm sekmeleri kapatır."""
+        while self.tab_widget.count() > 0:
+            self._close_tab(0)
+    
+    def get_current_session(self) -> Optional[DocumentSession]:
+        """Aktif sekmenin oturumunu döndürür."""
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            return tab.session
+        return None
+    
+    def set_zoom(self, percent: int):
+        """Aktif sekmenin zoom'unu ayarlar."""
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab.set_zoom(percent)
+    
+    @property
+    def has_tabs(self) -> bool:
+        return self.tab_widget.count() > 0

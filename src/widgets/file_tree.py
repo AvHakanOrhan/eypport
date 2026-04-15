@@ -1,0 +1,197 @@
+"""
+file_tree.py — Paket Dosyaları Listesi
+
+Ana belge sabitlenmiş, ekler uzantıya göre ikonlanmış dosya listesi.
+Her dosya için boyut ve imza rozeti gösterir.
+"""
+
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem,
+    QHBoxLayout, QFrame, QSizePolicy
+)
+from PySide6.QtCore import Signal, Qt, QSize
+from PySide6.QtGui import QFont, QColor, QIcon
+
+from ..core.models import EYPPackage, EYPAttachment
+from ..utils.lucide_icons import get_icon, get_pixmap
+from ..utils.file_utils import format_file_size
+
+
+# Dosya kategorisi → (ikon adı, renk, etiket)
+FILE_CATEGORY_MAP = {
+    'pdf':      ('file-text',  '#DC2626', 'PDF'),
+    'image':    ('image',      '#16A34A', 'IMG'),
+    'document': ('file-text',  '#2563EB', 'DOC'),
+    'udf':      ('lock',       '#7C3AED', 'UDF'),
+    'xml':      ('file',       '#EA580C', 'XML'),
+    'generic':  ('file',       '#64748B', 'FILE'),
+}
+
+
+class FileTree(QWidget):
+    """Paket dosyalarının liste görünümü."""
+    
+    file_clicked = Signal(object)  # EYPAttachment
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("fileTree")
+        self._attachments: list[EYPAttachment] = []
+        self._setup_ui()
+    
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        
+        # Başlık
+        self.header_label = QLabel("EKLER")
+        self.header_label.setObjectName("fileTreeHeader")
+        font = QFont("Segoe UI", 9, QFont.Weight.Bold)
+        self.header_label.setFont(font)
+        self.header_label.setFixedHeight(28)
+        self.header_label.setContentsMargins(12, 6, 12, 4)
+        layout.addWidget(self.header_label)
+        
+        # Dosya listesi
+        self.file_list = QListWidget()
+        self.file_list.setObjectName("fileListWidget")
+        self.file_list.setSpacing(2)
+        self.file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.file_list.itemClicked.connect(self._on_item_clicked)
+        layout.addWidget(self.file_list)
+    
+    def update_files(self, package: EYPPackage):
+        """Dosya listesini günceller."""
+        self.file_list.clear()
+        self._attachments.clear()
+        
+        total = 0
+        
+        # 1. Ana belge (sabitlenmiş, öncelikli)
+        if package.main_document:
+            self._add_file_item(package.main_document, is_main=True)
+            self._attachments.append(package.main_document)
+            total += 1
+        
+        # 2. Ekler
+        for att in package.attachments:
+            self._add_file_item(att, is_main=False)
+            self._attachments.append(att)
+            total += 1
+        
+        # Başlık güncelle
+        self.header_label.setText(f"EKLER ({total} Adet)")
+    
+    def _add_file_item(self, attachment: EYPAttachment, is_main: bool = False):
+        """Dosya listesine öğe ekler."""
+        category_info = FILE_CATEGORY_MAP.get(attachment.category, FILE_CATEGORY_MAP['generic'])
+        icon_name, color, type_label = category_info
+        
+        # Liste öğesi widget'ı oluştur
+        item_widget = FileItemWidget(
+            attachment=attachment,
+            icon_name=icon_name,
+            color=color,
+            type_label=type_label,
+            is_main=is_main,
+        )
+        
+        # QListWidgetItem
+        item = QListWidgetItem()
+        item.setSizeHint(item_widget.sizeHint())
+        item.setData(Qt.ItemDataRole.UserRole, len(self._attachments))  # index
+        
+        self.file_list.addItem(item)
+        self.file_list.setItemWidget(item, item_widget)
+    
+    def _on_item_clicked(self, item: QListWidgetItem):
+        """Dosya tıklandığında sinyal gönderir."""
+        index = item.data(Qt.ItemDataRole.UserRole)
+        if index is not None and 0 <= index < len(self._attachments):
+            self.file_clicked.emit(self._attachments[index])
+    
+    def clear_files(self):
+        """Listeyi temizler."""
+        self.file_list.clear()
+        self._attachments.clear()
+        self.header_label.setText("EKLER")
+
+
+class FileItemWidget(QWidget):
+    """Dosya listesi öğesi widget'ı."""
+    
+    def __init__(self, attachment: EYPAttachment, icon_name: str,
+                 color: str, type_label: str, is_main: bool = False,
+                 parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(48)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(8)
+        
+        # ── Sol renk çizgisi ──
+        color_bar = QFrame()
+        color_bar.setFixedSize(3, 36)
+        color_bar.setStyleSheet(f"background-color: {color}; border-radius: 1px;")
+        layout.addWidget(color_bar)
+        
+        # ── İkon ──
+        icon_label = QLabel()
+        icon_label.setPixmap(get_pixmap(icon_name, color, 22))
+        icon_label.setFixedSize(24, 24)
+        layout.addWidget(icon_label)
+        
+        # ── Metin alanı ──
+        text_layout = QVBoxLayout()
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(1)
+        
+        # Dosya adı
+        name_text = f"[{type_label}] "
+        if is_main:
+            name_text += "Üst Yazı"
+        else:
+            # Ek numarası (Ek-1, Ek-2, ...)
+            name_text += attachment.name
+        
+        name_label = QLabel(name_text)
+        name_label.setObjectName("fileItemName")
+        name_font = QFont("Segoe UI", 10, QFont.Weight.DemiBold if is_main else QFont.Weight.Normal)
+        name_label.setFont(name_font)
+        name_label.setWordWrap(False)
+        text_layout.addWidget(name_label)
+        
+        # Boyut bilgisi
+        size_text = format_file_size(attachment.size_bytes)
+        size_label = QLabel(size_text)
+        size_label.setObjectName("fileItemSize")
+        size_font = QFont("Segoe UI", 8)
+        size_label.setFont(size_font)
+        text_layout.addWidget(size_label)
+        
+        layout.addLayout(text_layout)
+        layout.addStretch()
+        
+        # ── İmza rozeti ──
+        if attachment.hash_valid is True:
+            badge = QLabel("✓")
+            badge.setStyleSheet(f"color: #16A34A; font-weight: bold; font-size: 14px;")
+            badge.setToolTip("Hash doğrulandı")
+            layout.addWidget(badge)
+        elif attachment.hash_valid is False:
+            badge = QLabel("✗")
+            badge.setStyleSheet(f"color: #DC2626; font-weight: bold; font-size: 14px;")
+            badge.setToolTip("Hash uyuşmazlığı")
+            layout.addWidget(badge)
+        
+        # Ana belge arka plan vurgusu
+        if is_main:
+            self.setObjectName("fileItemMain")
+        else:
+            self.setObjectName("fileItem")
+    
+    def sizeHint(self):
+        return QSize(300, 48)

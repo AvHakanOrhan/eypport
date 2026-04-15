@@ -1,0 +1,77 @@
+"""
+models.py — EYP Veri Modelleri
+
+E-Yazışma Paketi yapısını temsil eden dataclass modeller.
+EYP 2.0 standart alanları desteklenir.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+@dataclass
+class EYPAttachment:
+    """Paket içindeki bir dosyayı temsil eder."""
+    name: str                                # Dosya adı
+    path: str                                # Geçici dizindeki tam yol
+    relative_path: str = ""                  # Paket içindeki göreceli yol
+    mime_type: str = ""                      # MIME türü
+    size_bytes: int = 0                      # Dosya boyutu
+    is_signed: bool = False                  # İmzalı mı?
+    hash_valid: Optional[bool] = None        # Hash doğrulama sonucu (None=kontrol edilmedi)
+    category: str = "generic"                # pdf, image, document, udf, xml, generic
+
+
+@dataclass
+class EYPMetadata:
+    """Paketin üstveri bilgileri (ustveri.xml + nihai_ustveri.xml)."""
+    # Belge Kimliği
+    document_id: str = ""                    # BelgeId (UUID formatı, kopyalanabilir)
+    document_no: str = ""                    # Sayı / Evrak Sayısı (ör: 2026/123)
+    
+    # Belge Bilgileri
+    subject: str = ""                        # Konu
+    date: str = ""                           # Tarih (nihai_ustveri >> ustveri)
+    urgency: str = "Normal"                  # Acele / Günlü / Normal
+    
+    # Gönderici Kurum
+    sender: str = ""                         # Gönderen makam (kurum + birim + kişi)
+    sender_detsis: str = ""                  # Gönderici DETSİS kodu
+    
+    # Alıcı Kurum
+    receiver: str = ""                       # Alıcı makam (kurum + birim + kişi)
+    receiver_detsis: str = ""                # Alıcı DETSİS kodu
+    
+    # İmzacı
+    signer_name: str = ""                    # İmzacı adı
+    signer_title: str = ""                   # İmzacı unvanı
+    
+    # Ek Bilgiler
+    kep_address: str = ""                    # KEP adresi
+
+
+@dataclass
+class EYPPackage:
+    """Açılmış EYP paketinin tam temsili."""
+    file_path: str                           # Orijinal .eyp dosya yolu
+    file_name: str = ""                      # Dosya adı
+    extract_path: str = ""                   # Geçici çıkartma dizini
+    metadata: EYPMetadata = field(default_factory=EYPMetadata)
+    main_document: Optional[EYPAttachment] = None    # Üst yazı (Ana Evrak)
+    attachments: list[EYPAttachment] = field(default_factory=list)  # Ekler
+    all_files: list[EYPAttachment] = field(default_factory=list)    # Tüm dosyalar
+    is_valid: bool = False                   # Paket bütünlüğü (SHA-512)
+    signature_status: str = "Kontrol Edilmedi"
+    version: str = "EYP 2.0"
+    total_size_bytes: int = 0
+    attachment_count: int = 0
+
+    @property
+    def total_size_display(self) -> str:
+        """Okunabilir toplam boyut."""
+        if self.total_size_bytes < 1024:
+            return f"{self.total_size_bytes} B"
+        elif self.total_size_bytes < 1024 * 1024:
+            return f"{self.total_size_bytes / 1024:.1f} KB"
+        else:
+            return f"{self.total_size_bytes / (1024 * 1024):.2f} MB"

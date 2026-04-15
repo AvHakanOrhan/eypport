@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ustveri xmlns="http://e-yazisma.gov.tr/schema/2.0">
+    <BelgeId>12345-ABCDE</BelgeId>
+    <BelgeNo>2026/123</BelgeNo>
+    <Konu>Adli Müzekkere Cevabı</Konu>
+    <Olusturan>
+        <Adi>Hakan Orhan (Baro Başkanı)</Adi>
+    </Olusturan>
+    <Alıcı>
+        <Adi>Ankara 1. Asliye Hukuk Mahkemesi</Adi>
+    </Alıcı>
+    <Ivedilik>Acele</Ivedilik>
+</ustveri>

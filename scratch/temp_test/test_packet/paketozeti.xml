@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<paketozeti xmlns="http://e-yazisma.gov.tr/schema/2.0">
+    <Dosyalar>
+        <Dosya>
+            <Yol>ustyazi.pdf</Yol>
+            <Ozet deger="9809f595e83faf7695ed602a57bdfeff4bddb24e17bbb38c19ed3d7e22d8b9d25d63e7405a100f4fad444e3b0f11c37c92175ade9058194d653cb8e3774b689d" algoritma="SHA-512" />
+        </Dosya>
+        <Dosya>
+            <Yol>ustveri.xml</Yol>
+            <Ozet deger="20123512db48208ee63a1690fb81c7f5c0333da97c039b168739d06514353975829dcc8873c159d12ad6e9b8e031fca1272aeb834323ef8303b11d8b3e5d4396" algoritma="SHA-512" />
+        </Dosya>
+        <Dosya>
+            <Yol>nihai_ustveri.xml</Yol>
+            <Ozet deger="08cf1a969acfc958578633e9b3ca697a8e443f2308138780c8196329ffb4797c549b317f6ffed282d6adf215f4e6d85234906d22f7bb82273a5e435b0b8b3653" algoritma="SHA-512" />
+        </Dosya>
+    </Dosyalar>
+</paketozeti>
