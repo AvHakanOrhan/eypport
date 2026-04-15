@@ -213,7 +213,7 @@ class MetadataPanel(QWidget):
             
             # Etiket (Yatay modda sonuna : eklenir)
             header = QLabel(f"{label_text} :")
-            header.setObjectName("sectionHeader")
+            header.setObjectName(f"hdr_{object_name}")
             header.setFixedWidth(80) # Hizalama için sabit genişlik
             row_layout.addWidget(header)
             
@@ -227,7 +227,8 @@ class MetadataPanel(QWidget):
             h_layout.setSpacing(4)
             
             header = QLabel(label_text)
-            header.setObjectName("sectionHeader")
+            header.setObjectName(f"hdr_{object_name}")
+            header.setProperty("is_section_header", True) # CSS için alternatif Selector
             h_layout.addWidget(header)
             
             more_btn = None
@@ -301,6 +302,23 @@ class MetadataPanel(QWidget):
         
         # Tarih formatlama
         self.tarih_value.setText(format_eyp_date(meta.date))
+        
+        # ── Dinamik Etiket Güncellemesi (EYP vs KEP) ──
+        hdr_sender = self.findChild(QLabel, "hdr_senderBox")
+        hdr_receiver = self.findChild(QLabel, "hdr_receiverBox")
+        hdr_belge_id = self.findChild(QLabel, "hdr_belgeIdValue")
+        hdr_sayi = self.findChild(QLabel, "hdr_sayiValue")
+        
+        if package.package_type == "kep":
+            if hdr_sender: hdr_sender.setText("KİMDEN (FROM)")
+            if hdr_receiver: hdr_receiver.setText("KİME (TO)")
+            if hdr_belge_id: hdr_belge_id.setText("İLETİ ID :")
+            # KEP'te urgency genelde olmaz
+            meta.urgency = ""
+        else:
+            if hdr_sender: hdr_sender.setText("GÖNDEREN")
+            if hdr_receiver: hdr_receiver.setText("ALICI")
+            if hdr_belge_id: hdr_belge_id.setText("BELGE ID :")
         # ── İvedilik (Urgency) UI ──
         self._update_urgency_ui(meta.urgency)
         

@@ -121,9 +121,10 @@ class DocumentTab(QWidget):
     
     zoom_changed = Signal(int)
     
-    def __init__(self, session: DocumentSession, parent=None):
+    def __init__(self, session: DocumentSession, parent=None, package=None):
         super().__init__(parent)
         self.session = session
+        self.package = package
         self._setup_ui()
         self._load_content()
     
@@ -132,19 +133,7 @@ class DocumentTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         
-        # ── Üst: Kaynak bilgi satırı ──
-        self.info_bar = QLabel(self.session.source_info)
-        self.info_bar.setObjectName("sourceInfoBar")
-        self.info_bar.setFont(QFont("Consolas", 9))
-        self.info_bar.setFixedHeight(24)
-        self.info_bar.setContentsMargins(12, 0, 12, 0)
-        layout.addWidget(self.info_bar)
-        
-        # Ayırıcı
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setObjectName("viewerSeparator")
-        layout.addWidget(separator)
+        # ── Üst: Kaynak bilgi satırı (Kaldırıldı) ──
         
         # ── İçerik alanı ──
         if self.session.is_visual:
@@ -157,20 +146,42 @@ class DocumentTab(QWidget):
             if self.session.has_multiple_pages:
                 nav_bar = self._create_page_nav()
                 layout.addWidget(nav_bar)
-        elif self.session.is_xml or self.session.is_text:
-            # XML / Text Görüntüleyici
-            self.text_view = QPlainTextEdit()
-            self.text_view.setReadOnly(True)
-            self.text_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-            self.text_view.setObjectName("xmlViewer")
+        elif self.session.is_xml or self.session.is_text or self.session.is_html:
+            self.web_view = None
+            self.text_view = None
             
-            # Font ayarı
-            font = QFont("Consolas", 10)
-            if not font.exactMatch():
-                font = QFont("Courier New", 10)
-            self.text_view.setFont(font)
+            if self.session.is_html:
+                # E-posta vs HTML içeriğini WebEngine ile destekleme
+                try:
+                    from PySide6.QtWebEngineWidgets import QWebEngineView
+                    from PySide6.QtWebEngineCore import QWebEngineSettings
+                    
+                    self.web_view = QWebEngineView()
+                    
+                    # Yerel içerikten dış HTTPS resimlerine / kaynaklarına erişimi aç
+                    settings = self.web_view.settings()
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+                    
+                    layout.addWidget(self.web_view)
+                except ImportError:
+                    from PySide6.QtWidgets import QTextBrowser
+                    self.text_view = QTextBrowser()
+                    self.text_view.setOpenExternalLinks(True)
+                    self.text_view.setObjectName("xmlViewer")
+            else:
+                # XML / Text Görüntüleyici
+                self.text_view = QPlainTextEdit()
+                self.text_view.setReadOnly(True)
+                self.text_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+                self.text_view.setObjectName("xmlViewer")
             
-            layout.addWidget(self.text_view)
+            if self.text_view:
+                font = QFont("Consolas", 10)
+                if not font.exactMatch():
+                    font = QFont("Courier New", 10)
+                self.text_view.setFont(font)
+                layout.addWidget(self.text_view)
         else:
             # Desteklenmeyen format
             self._show_unsupported(layout)
@@ -179,10 +190,73 @@ class DocumentTab(QWidget):
         """İçeriği yükler."""
         if self.session.is_visual:
             self._render_current_page()
+        elif self.session.is_html:
+            html_text = self.session.get_text_content()
+            
+            # Print (Yazdırma) işlemi için Metadata Başlığını HTML'ye enjekte et
+            if self.package and self.package.metadata:
+                meta = self.package.metadata
+                sender_str = meta.sender or "Belirsiz"
+                recv_str = meta.receiver or "Belirsiz"
+                subj_str = meta.subject or "(Konu Yok)"
+                date_str = meta.date or "Belirsiz"
+                
+                header_html = f"""
+                <style>
+                @media screen {{ .eyp-print-header {{ display: none !important; }} }}
+                @media print {{
+                    .eyp-print-header {{
+                        display: block !important; 
+                        font-family: Arial, sans-serif; 
+                        margin-bottom: 20px; 
+                        border-bottom: 1px solid #ccc; 
+                        padding-bottom: 10px;
+                        color: black;
+                        font-size: 13px;
+                    }}
+                    .eyp-print-header table {{ width: 100%; border-collapse: collapse; }}
+                    .eyp-print-header td {{ padding: 3px 0; vertical-align: top; }}
+                    .eyp-print-header .label {{ width: 80px; font-weight: bold; color: #333; }}
+                }}
+                </style>
+                <div class="eyp-print-header">
+                    <h2 style="margin: 0 0 15px 0; font-size: 16px;">{subj_str}</h2>
+                    <table>
+                        <tr><td class="label">Kimden:</td><td>{sender_str}</td></tr>
+                        <tr><td class="label">Tarih:</td><td>{date_str}</td></tr>
+                        <tr><td class="label">Kime:</td><td>{recv_str}</td></tr>
+                    </table>
+                </div>
+                """
+                
+                import re
+                if "<body" in html_text.lower():
+                    html_text = re.sub(r'(<body[^>]*>)', r'\1\n' + header_html, html_text, count=1, flags=re.IGNORECASE)
+                else:
+                    html_text = header_html + html_text
+                    
+            if hasattr(self, 'web_view') and self.web_view:
+                from PySide6.QtCore import QUrl
+                import os
+                # E-posta içindeki HTML tasarımlarını gerçek motor ile yükle
+                base_url = QUrl.fromLocalFile(os.path.dirname(self.session.file_path) + "/")
+                self.web_view.setHtml(html_text, base_url)
+            elif hasattr(self, 'text_view') and self.text_view:
+                self.text_view.setHtml(html_text)
         elif self.session.is_xml:
             self.text_view.setPlainText(self.session.get_xml_content())
         elif self.session.is_text:
             self.text_view.setPlainText(self.session.get_text_content())
+            
+    def print_document(self, printer):
+        """Aktif sekmeyi HTML/Metin bağlamında yazdırır."""
+        if hasattr(self, 'web_view') and self.web_view:
+            self.web_view.print(printer)
+            return True
+        elif hasattr(self, 'text_view') and self.text_view:
+            self.text_view.print_(printer)
+            return True
+        return False
     
     def _render_current_page(self):
         """Mevcut PDF/Görsel sayfasını render eder."""
@@ -370,7 +444,7 @@ class ViewerPanel(QWidget):
         session = DocumentSession(attachment, package)
         
         # Yeni sekme oluştur
-        doc_tab = DocumentTab(session)
+        doc_tab = DocumentTab(session, package=package)
         doc_tab.zoom_changed.connect(self.zoom_changed.emit)
         
         # Sekme başlığı

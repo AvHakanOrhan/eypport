@@ -23,7 +23,6 @@ class Toolbar(QWidget):
     export_clicked = Signal()
     print_clicked = Signal()
     settings_clicked = Signal()
-    search_requested = Signal(str)
     
     # Tasarım sabitleri
     TOOLBAR_HEIGHT = 48
@@ -59,31 +58,8 @@ class Toolbar(QWidget):
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         layout.addWidget(self.btn_settings)
         
-        # ── Esnek boşluk ──
+        # ── Esnek boşluk (Sağ tarafa butonları yaslamak için) ──
         layout.addStretch()
-        
-        # ── Arama kutusu ──
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("ARA...")
-        self.search_input.setFixedWidth(200)
-        self.search_input.setFixedHeight(32)
-        self.search_input.setObjectName("searchInput")
-        self.search_input.returnPressed.connect(
-            lambda: self.search_requested.emit(self.search_input.text())
-        )
-        layout.addWidget(self.search_input)
-        
-        # Arama ikonu butonu
-        self.btn_search = QToolButton()
-        self.btn_search.setIcon(get_icon("search", self.ICON_COLOR, self.BUTTON_ICON_SIZE))
-        self.btn_search.setIconSize(QSize(self.BUTTON_ICON_SIZE, self.BUTTON_ICON_SIZE))
-        self.btn_search.setFixedSize(32, 32)
-        self.btn_search.setObjectName("searchButton")
-        self.btn_search.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_search.clicked.connect(
-            lambda: self.search_requested.emit(self.search_input.text())
-        )
-        layout.addWidget(self.btn_search)
     
     def _create_button(self, icon_name: str, text: str) -> QToolButton:
         """Toolbar butonu oluşturur."""

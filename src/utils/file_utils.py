@@ -69,6 +69,7 @@ def get_mime_category(file_path: str) -> str:
         '.udf': 'udf',
         '.xml': 'xml',
         '.txt': 'text',
+        '.html': 'html', '.htm': 'html', '.eml': 'html',
     }
     return categories.get(ext, 'generic')
 

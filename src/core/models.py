@@ -59,6 +59,7 @@ class EYPPackage:
     file_path: str                           # Orijinal .eyp dosya yolu
     file_name: str = ""                      # Dosya adı
     extract_path: str = ""                   # Geçici çıkartma dizini
+    package_type: str = "eyp"                # Paket Tipi: eyp, kep, eml
     metadata: EYPMetadata = field(default_factory=EYPMetadata)
     main_document: Optional[EYPAttachment] = None    # Üst yazı (Ana Evrak)
     attachments: list[EYPAttachment] = field(default_factory=list)  # Ekler

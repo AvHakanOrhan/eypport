@@ -12,6 +12,7 @@ from typing import Optional
 
 from .models import EYPPackage, EYPAttachment, EYPMetadata
 from .xml_parser import EYPXmlParser
+from .kep_parser import KEPParser
 from .validator import EYPValidator
 from ..utils.temp_manager import TempManager
 from ..utils.file_utils import get_mime_category
@@ -22,6 +23,7 @@ class EYPHandler:
     
     def __init__(self):
         self._xml_parser = EYPXmlParser()
+        self._kep_parser = KEPParser()
         self._validator = EYPValidator()
         self._temp_manager = TempManager.instance()
     
@@ -45,19 +47,16 @@ class EYPHandler:
         if not os.path.exists(eyp_path):
             raise FileNotFoundError(f"Dosya bulunamadı: {eyp_path}")
         
-        if not zipfile.is_zipfile(eyp_path):
-            raise ValueError("Geçerli bir EYP (ZIP) dosyası değil")
+        is_eml = eyp_path.lower().endswith('.eml')
+        if not is_eml and not zipfile.is_zipfile(eyp_path):
+            raise ValueError("Geçerli bir EYP (ZIP) veya EML dosyası değil")
         
         # 2. Paket kimliği ve geçici dizin
         file_name = os.path.basename(eyp_path)
         package_id = Path(file_name).stem
         extract_path = self._temp_manager.create_package_dir(package_id)
         
-        # 3. ZIP çıkartma
-        with zipfile.ZipFile(eyp_path, 'r') as zip_ref:
-            zip_ref.extractall(str(extract_path))
-        
-        # 4. Paket nesnesini oluştur
+        # 3. ZIP veya EML çıkartma
         package = EYPPackage(
             file_path=eyp_path,
             file_name=file_name,
@@ -65,8 +64,40 @@ class EYPHandler:
             total_size_bytes=os.path.getsize(eyp_path),
         )
         
-        # 5. XML metadata oku
-        package.metadata = self._xml_parser.parse_metadata(str(extract_path))
+        if is_eml:
+            package.package_type = "kep"
+            package.metadata = self._kep_parser.parse_eml_file(eyp_path, str(extract_path))
+            package.is_valid = True
+            package.signature_status = "EML İçeriği"
+        else:
+            with zipfile.ZipFile(eyp_path, 'r') as zip_ref:
+                zip_ref.extractall(str(extract_path))
+            
+            # 5. KEP tespiti ve Metadata oku
+            kep_html_path = None
+            for root_dir, _, files in os.walk(extract_path):
+                for file in files:
+                    if file.lower() == 'ana_evrak.html':
+                        kep_html_path = os.path.join(root_dir, file)
+                        break
+                if kep_html_path:
+                    break
+                    
+            if kep_html_path:
+                package.package_type = "kep"
+                package.metadata = self._kep_parser.parse_metadata(kep_html_path)
+                package.is_valid = True
+                package.signature_status = f"KEP (HTML) | {package.metadata.sender or 'Bos'}"
+            elif "kep" in file_name.lower():
+                # HTML tablosu olmayan, sadece PDF barındıran zayıf UYAP-KEP paketleri
+                package.package_type = "kep"
+                package.metadata = self._kep_parser.parse_metadata("") # Bos meta
+                package.is_valid = True
+                package.signature_status = "KEP (Sadece Belge) | Üstveri (Metadata) Yok"
+            else:
+                package.package_type = "eyp"
+                package.metadata = self._xml_parser.parse_metadata(str(extract_path))
+        
         
         # 6. Dosyaları kategorize et
         self._categorize_files(package, str(extract_path))
@@ -103,6 +134,15 @@ class EYPHandler:
                 lower_name = file_name.lower()
                 rel_lower = rel_path.lower().replace("\\", "/")
                 
+                # KEP ise ana_evrak.html veya ana_evrak.pdf ana evraktır
+                if package.package_type == "kep":
+                    if lower_name in ["ana_evrak.html", "ana_evrak.pdf"]:
+                        package.main_document = attachment
+                    else:
+                        package.attachments.append(attachment)
+                    continue
+                
+                # ── EYP Mantığı ──
                 # 1. Tam eşleşme veya spesifik klasör: ustyazi.pdf veya UstYazi/ klasörü
                 if lower_name in ["ustyazi.pdf", "ust_yazi.pdf"]:
                     package.main_document = attachment

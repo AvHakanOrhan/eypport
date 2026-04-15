@@ -109,7 +109,7 @@ QToolButton:disabled {
     border-right: 1px solid #E2E8F0;
 }
 
-#sectionHeader {
+#sectionHeader, QLabel[is_section_header="true"], QLabel[objectName^="hdr_"] {
     color: #475569;
     padding-top: 4px;
     padding-bottom: 2px;
@@ -254,20 +254,7 @@ QTabBar::tab:hover:!selected {
     color: #1E293B;
 }
 
-QTabBar::close-button {
-    subcontrol-position: right;
-    padding: 2px;
-    margin: 2px;
-    border-radius: 4px;
-}
-
-QTabBar::close-button:hover {
-    background-color: #FEE2E2;
-}
-
-QTabBar::close-button:pressed {
-    background-color: #FECACA;
-}
+/* Varsayılan close-button simgesini gizlememek için QTabBar::close-button özel stili kaldırıldı */
 
 #sourceInfoBar {
     background-color: #F8FAFC;
@@ -683,9 +670,9 @@ class EYPViewerApp(QMainWindow):
         
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "EYP Paketi Seçin",
-            last_dir,
-            "E-Yazışma Paketleri (*.eyp *.zip);;Tüm Dosyalar (*.*)"
+            "EYP / KEP Paketi Aç",
+            "",
+            "Paketler (*.eyp *.zip *.eml);;Tüm Dosyalar (*.*)"
         )
         
         if file_path:
@@ -785,11 +772,31 @@ class EYPViewerApp(QMainWindow):
     def _print_current(self):
         """Aktif belgeyi yazdırır."""
         session = self.viewer_panel.get_current_session()
-        if not session or not session.is_pdf:
+        if not session:
             QMessageBox.warning(self, "Yazdırma", "Yazdırılabilir belge bulunamadı.")
             return
+            
+        if session.is_html or session.is_text or session.is_xml:
+            doc_tab = self.viewer_panel.tab_widget.currentWidget()
+            if doc_tab:
+                from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+                
+                # Asenkron WebEngine yazdırma işleminde objenin çöp toplayıcı tarafından 
+                # imha edilip programı çökertmesini önlemek için uygulamaya bağlıyoruz:
+                self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
+                self._current_qprinter.setDocName(session.file_name)
+                
+                dialog = QPrintDialog(self._current_qprinter, self)
+                dialog.setWindowTitle("Yazdır")
+                if dialog.exec() == QPrintDialog.DialogCode.Accepted:
+                    doc_tab.print_document(self._current_qprinter)
+            return
+
+        if not session.is_pdf and not session.is_visual:
+            QMessageBox.warning(self, "Yazdırma", "Bu format henüz yazdırmayı desteklemiyor.")
+            return
         
-        # Tüm sayfaların pixmap'lerini topla
+        # Tüm sayfaların pixmap'lerini topla (PDF/Resim için)
         pixmaps = []
         for i in range(session.total_pages):
             pixmap = session.get_page_pixmap(i, dpi=200)
@@ -843,17 +850,19 @@ class EYPViewerApp(QMainWindow):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 path = url.toLocalFile().lower()
-                if path.endswith('.eyp') or path.endswith('.zip'):
+                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.eml'):
                     event.acceptProposedAction()
                     return
         event.ignore()
     
     def dropEvent(self, event: QDropEvent):
         for url in event.mimeData().urls():
-            path = url.toLocalFile()
-            if path.lower().endswith('.eyp') or path.lower().endswith('.zip'):
-                self._open_package(path)
-                return
+            file_path = url.toLocalFile()
+            if os.path.isfile(file_path):
+                ext = file_path.lower()
+                if ext.endswith('.eyp') or ext.endswith('.zip') or ext.endswith('.eml'):
+                    self._open_package(file_path)
+                    break
     
     # ═══════════════════════════════════════════════════════════
     # PENCERE YAŞAM DÖNGÜSÜ

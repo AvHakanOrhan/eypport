@@ -92,6 +92,10 @@ class DocumentSession:
     @property
     def is_text(self) -> bool:
         return self.category == 'text'
+        
+    @property
+    def is_html(self) -> bool:
+        return self.category == 'html'
     
     @property
     def has_multiple_pages(self) -> bool:
@@ -189,9 +193,21 @@ class DocumentSession:
             return f"XML Okuma Hatası: {str(e)}"
 
     def get_text_content(self) -> str:
-        """Metin dosyasını okur."""
+        """Metin/HTML dosyasını okur (Karakter kodu çözümü ile)."""
+        encodings = ['utf-8', 'windows-1254', 'iso-8859-9', 'latin5']
+        
+        for enc in encodings:
+            try:
+                with open(self.file_path, 'r', encoding=enc) as f:
+                    return f.read()
+            except UnicodeDecodeError:
+                continue
+            except Exception as e:
+                return f"Metin Okuma Hatası ({enc}): {str(e)}"
+        
+        # Hiçbiri olmazsa ignore ile zorla
         try:
-            with open(self.file_path, 'r', encoding='utf-8') as f:
+            with open(self.file_path, 'r', encoding='utf-8', errors='replace') as f:
                 return f.read()
         except Exception as e:
             return f"Metin Okuma Hatası: {str(e)}"
