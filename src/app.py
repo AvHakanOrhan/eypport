@@ -672,7 +672,7 @@ class EYPViewerApp(QMainWindow):
             self,
             "EYP / KEP Paketi Aç",
             "",
-            "Paketler (*.eyp *.zip *.eml);;Tüm Dosyalar (*.*)"
+            "Paketler (*.eyp *.zip *.eml *.imz);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
         )
         
         if file_path:

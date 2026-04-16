@@ -5,6 +5,7 @@ Her açık sekme için bir DocumentSession örneği.
 Önbellek zinciri ve görüntüleme durumunu yönetir.
 """
 
+import os
 from collections import OrderedDict
 from typing import Optional
 
@@ -180,37 +181,73 @@ class DocumentSession:
             return ""
             
         try:
-            import xml.dom.minidom
-            with open(self.file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
+            # Önce metni güvenli şekilde oku
+            content = self._read_safe_text()
+            if content.startswith("Error: Binary Content"):
+                return "Bu dosya ikili (binary) veri içeriyor ve XML olarak görüntülenemez."
             
+            import xml.dom.minidom
             # Pretty print
             dom = xml.dom.minidom.parseString(content)
-            # transform to pretty string, removing extra empty lines that toxml adds
             pretty_xml = dom.toprettyxml(indent="  ")
             return "\n".join([line for line in pretty_xml.splitlines() if line.strip()])
         except Exception as e:
+            # Eğer XML parse hatasıysa ama metin okunabildiyse, ham metni göster
+            if 'content' in locals() and content:
+                return f"XML Ayrıştırma Hatası (Ham Metin Gösteriliyor):\n\n{content}"
             return f"XML Okuma Hatası: {str(e)}"
 
     def get_text_content(self) -> str:
-        """Metin/HTML dosyasını okur (Karakter kodu çözümü ile)."""
-        encodings = ['utf-8', 'windows-1254', 'iso-8859-9', 'latin5']
+        """Metin/HTML dosyasını okur."""
+        content = self._read_safe_text()
+        if content.startswith("Error: Binary Content"):
+            return "Bu dosya ikili (binary) veri içeriyor ve metin olarak görüntülenemez."
+        return content
+
+    def _read_safe_text(self) -> str:
+        """
+        Dosyayı farklı kodlamalarla okumayı dener. 
+        İkili veri tespit ederse özel bir hata mesajı döner.
+        """
+        if not os.path.exists(self.file_path):
+            return "Dosya bulunamadı."
+
+        # 1. İlk olarak ikili veri kontrolü (Binary Check)
+        try:
+            with open(self.file_path, 'rb') as f:
+                chunk = f.read(4096)
+                # Null byte veya yoğun non-printable karakter varsa binary sayalım
+                # ASN.1 imzalar için 0x30 0x82 kontrolü gibi spesifik kontroller de eklenebilir
+                if b'\x00' in chunk:
+                    return "Error: Binary Content (Null bytes detected)"
+                
+                # Basit bir oran kontrolü: printable olmayan karakterlerin oranı
+                text_chars = bytearray({7, 8, 9, 10, 12, 13, 27} | set(range(0x20, 0x100)))
+                non_printable = [b for b in chunk if b not in text_chars]
+                if len(non_printable) > len(chunk) * 0.3:
+                     # Eğer çok fazla non-printable varsa ve PDF/Görsel değilse binary diyelim
+                     return "Error: Binary Content (High non-printable density)"
+        except Exception:
+            pass
+
+        # 2. Kodlama denemeleri
+        encodings = ['utf-8', 'windows-1254', 'utf-16', 'iso-8859-9', 'latin5']
         
         for enc in encodings:
             try:
                 with open(self.file_path, 'r', encoding=enc) as f:
                     return f.read()
-            except UnicodeDecodeError:
+            except (UnicodeDecodeError, MemoryError):
                 continue
             except Exception as e:
-                return f"Metin Okuma Hatası ({enc}): {str(e)}"
+                return f"Okuma Hatası ({enc}): {str(e)}"
         
-        # Hiçbiri olmazsa ignore ile zorla
+        # 3. Son çare: Hataları değiştir (replace)
         try:
             with open(self.file_path, 'r', encoding='utf-8', errors='replace') as f:
                 return f.read()
         except Exception as e:
-            return f"Metin Okuma Hatası: {str(e)}"
+            return f"Okuma Hatası (Fallback): {str(e)}"
 
     def close(self):
         """Oturumu kapatır ve kaynakları temizler."""

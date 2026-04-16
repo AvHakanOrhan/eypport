@@ -56,7 +56,8 @@ def main():
         file_path = sys.argv[1]
         if os.path.exists(file_path) and (
             file_path.lower().endswith('.eyp') or 
-            file_path.lower().endswith('.zip')
+            file_path.lower().endswith('.zip') or
+            file_path.lower().endswith('.imz')
         ):
             logger.info(f"CLI ile dosya açılıyor: {file_path}")
             # Bir frame sonra aç (UI tamamen yüklendikten sonra)

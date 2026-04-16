@@ -54,8 +54,13 @@ def format_file_size(size_bytes: int) -> str:
 
 
 def get_file_extension(file_path: str) -> str:
-    """Dosya uzantısını küçük harfle döndürür."""
-    return Path(file_path).suffix.lower()
+    """Dosya uzantısını küçük harfle döndürür. .rels gibi gizli dosya isimlerini de uzantı sayar."""
+    path = Path(file_path)
+    ext = path.suffix.lower()
+    # Eğer suffix boşsa ve dosya ismi '.' ile başlıyorsa, ismi uzantı kabul et
+    if not ext and path.name.startswith('.'):
+        return path.name.lower()
+    return ext
 
 
 def get_mime_category(file_path: str) -> str:
@@ -68,6 +73,9 @@ def get_mime_category(file_path: str) -> str:
         '.doc': 'document', '.docx': 'document',
         '.udf': 'udf',
         '.xml': 'xml',
+        '.rels': 'xml',
+        '.imz': 'xml',
+        '.p7s': 'xml',
         '.txt': 'text',
         '.html': 'html', '.htm': 'html', '.eml': 'html',
     }

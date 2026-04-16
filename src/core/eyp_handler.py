@@ -48,8 +48,14 @@ class EYPHandler:
             raise FileNotFoundError(f"Dosya bulunamadı: {eyp_path}")
         
         is_eml = eyp_path.lower().endswith('.eml')
-        if not is_eml and not zipfile.is_zipfile(eyp_path):
-            raise ValueError("Geçerli bir EYP (ZIP) veya EML dosyası değil")
+        is_package = (
+            eyp_path.lower().endswith('.eyp') or 
+            eyp_path.lower().endswith('.zip') or 
+            eyp_path.lower().endswith('.imz')
+        )
+        
+        if not is_eml and not (is_package and zipfile.is_zipfile(eyp_path)):
+            raise ValueError("Geçerli bir EYP/IMZ (ZIP) veya EML dosyası değil")
         
         # 2. Paket kimliği ve geçici dizin
         file_name = os.path.basename(eyp_path)
