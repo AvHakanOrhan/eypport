@@ -69,7 +69,8 @@ class Printer:
             return True
             
         finally:
-            painter.end()
+            if painter.isActive():
+                painter.end()
     
     def print_single_pixmap(self, pixmap: QPixmap,
                              parent: Optional[QWidget] = None,

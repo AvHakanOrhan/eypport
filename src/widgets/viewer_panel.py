@@ -8,6 +8,8 @@ Sekmeli belge görüntüleyici:
 - Desteklenmeyen formatlar için bilgilendirme
 """
 
+import os
+import tempfile
 from typing import Optional
 
 from PySide6.QtWidgets import (
@@ -16,10 +18,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
 from PySide6.QtCore import Signal, Qt, QSize
-from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent
+from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter
+from PySide6.QtPrintSupport import QPrinter
 
 from ..core.document_session import DocumentSession
 from ..core.models import EYPAttachment, EYPPackage
+from ..core.pdf_renderer import PDFRenderer
 from ..utils.lucide_icons import get_icon, get_pixmap
 
 
@@ -75,6 +79,11 @@ class PDFGraphicsView(QGraphicsView):
     
     def set_zoom(self, percent: int):
         """Zoom değerini yüzde olarak ayarlar."""
+        try:
+            percent = int(percent)
+        except (TypeError, ValueError):
+            percent = 100
+        percent = max(10, min(500, percent))
         factor = percent / 100.0
         # Minimum sınırı koru
         factor = max(self._min_zoom_factor, factor)
@@ -125,6 +134,10 @@ class DocumentTab(QWidget):
         super().__init__(parent)
         self.session = session
         self.package = package
+        self._print_finished_callback = None
+        self._pdf_print_finished_callback = None
+        self._web_ready = False
+        self._pending_web_print = None
         self._setup_ui()
         self._load_content()
     
@@ -157,6 +170,8 @@ class DocumentTab(QWidget):
                     from PySide6.QtWebEngineCore import QWebEngineSettings
                     
                     self.web_view = QWebEngineView()
+                    self.web_view.loadStarted.connect(self._on_web_load_started)
+                    self.web_view.loadFinished.connect(self._on_web_load_finished)
                     
                     # Yerel içerikten dış HTTPS resimlerine / kaynaklarına erişimi aç
                     settings = self.web_view.settings()
@@ -239,6 +254,7 @@ class DocumentTab(QWidget):
                 import os
                 # E-posta içindeki HTML tasarımlarını gerçek motor ile yükle
                 base_url = QUrl.fromLocalFile(os.path.dirname(self.session.file_path) + "/")
+                self._web_ready = False
                 self.web_view.setHtml(html_text, base_url)
             elif hasattr(self, 'text_view') and self.text_view:
                 self.text_view.setHtml(html_text)
@@ -248,21 +264,142 @@ class DocumentTab(QWidget):
             self.text_view.setPlainText(self.session.get_signature_content())
         elif self.session.is_udf:
             if hasattr(self, 'web_view') and self.web_view:
+                self._web_ready = False
                 self.web_view.setHtml(self.session.get_udf_html())
             elif hasattr(self, 'text_view') and self.text_view:
                 self.text_view.setHtml(self.session.get_udf_html())
         elif self.session.is_text:
             self.text_view.setPlainText(self.session.get_text_content())
+
+    def _on_web_load_started(self):
+        """WebEngine içeriği yüklenirken yazdırma hazır bayrağını kapatır."""
+        self._web_ready = False
+
+    def _on_web_load_finished(self, ok: bool):
+        """WebEngine hazır olduğunda bekleyen yazdırmayı çalıştırır."""
+        self._web_ready = ok
+        if ok and self._pending_web_print:
+            printer, finished_callback = self._pending_web_print
+            self._pending_web_print = None
+            self.print_document(printer, finished_callback)
             
-    def print_document(self, printer):
+    def print_document(self, printer, finished_callback=None):
         """Aktif sekmeyi HTML/Metin bağlamında yazdırır."""
         if hasattr(self, 'web_view') and self.web_view:
-            self.web_view.print(printer)
+            if not self._web_ready:
+                self._pending_web_print = (printer, finished_callback)
+                return True
+            output_file = ""
+            try:
+                output_file = printer.outputFileName()
+                output_format = printer.outputFormat()
+            except (AttributeError, RuntimeError):
+                output_format = None
+            if output_file and (
+                str(output_format).endswith("PdfFormat")
+                or output_file.lower().endswith(".pdf")
+            ):
+                self._print_web_to_pdf(output_file, finished_callback)
+                return True
+            self._print_web_via_pdf(printer, finished_callback)
             return True
         elif hasattr(self, 'text_view') and self.text_view:
             self.text_view.print_(printer)
             return True
         return False
+
+    def _print_web_to_pdf(self, output_file: str, finished_callback=None):
+        """PDF dosyasına yazdırma seçildiyse WebEngine'in doğrudan PDF yolunu kullanır."""
+        if self._pdf_print_finished_callback is not None:
+            try:
+                self.web_view.page().pdfPrintingFinished.disconnect(self._pdf_print_finished_callback)
+            except (TypeError, RuntimeError):
+                pass
+
+        def _on_pdf_print_finished(path: str, ok: bool):
+            try:
+                self.web_view.page().pdfPrintingFinished.disconnect(_on_pdf_print_finished)
+            except (TypeError, RuntimeError):
+                pass
+            self._pdf_print_finished_callback = None
+            if finished_callback:
+                finished_callback(ok)
+
+        self._pdf_print_finished_callback = _on_pdf_print_finished
+        self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
+        self.web_view.page().printToPdf(output_file)
+
+    def _print_web_via_pdf(self, printer, finished_callback=None):
+        """WebEngine içeriğini önce geçici PDF'ye, sonra seçili yazıcıya gönderir."""
+        fd, temp_pdf = tempfile.mkstemp(prefix="eyp_bak_print_", suffix=".pdf")
+        os.close(fd)
+
+        if self._pdf_print_finished_callback is not None:
+            try:
+                self.web_view.page().pdfPrintingFinished.disconnect(self._pdf_print_finished_callback)
+            except (TypeError, RuntimeError):
+                pass
+
+        def _on_pdf_print_finished(path: str, ok: bool):
+            try:
+                self.web_view.page().pdfPrintingFinished.disconnect(_on_pdf_print_finished)
+            except (TypeError, RuntimeError):
+                pass
+            self._pdf_print_finished_callback = None
+
+            print_ok = False
+            try:
+                if ok:
+                    print_ok = self._print_pdf_file_to_printer(path or temp_pdf, printer)
+            finally:
+                try:
+                    os.remove(temp_pdf)
+                except OSError:
+                    pass
+                if finished_callback:
+                    finished_callback(print_ok)
+
+        self._pdf_print_finished_callback = _on_pdf_print_finished
+        self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
+        self.web_view.page().printToPdf(temp_pdf)
+
+    def _print_pdf_file_to_printer(self, pdf_path: str, printer) -> bool:
+        """PDF dosyasını pixmap sayfalara çevirip seçili QPrinter'a basar."""
+        renderer = PDFRenderer()
+        try:
+            page_count = renderer.open(pdf_path)
+            if page_count <= 0:
+                return False
+
+            painter = QPainter()
+            if not painter.begin(printer):
+                return False
+
+            try:
+                page_rect = printer.pageRect(QPrinter.Unit.DevicePixel)
+                for page_index in range(page_count):
+                    if page_index > 0:
+                        printer.newPage()
+
+                    pixmap = renderer.render_page(page_index, dpi=200)
+                    if not pixmap:
+                        continue
+
+                    scaled = pixmap.scaled(
+                        int(page_rect.width()),
+                        int(page_rect.height()),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                    x = (page_rect.width() - scaled.width()) / 2
+                    y = (page_rect.height() - scaled.height()) / 2
+                    painter.drawPixmap(int(x), int(y), scaled)
+                return True
+            finally:
+                if painter.isActive():
+                    painter.end()
+        finally:
+            renderer.close()
     
     def _render_current_page(self):
         """Mevcut PDF/Görsel sayfasını render eder."""
@@ -389,6 +526,12 @@ class DocumentTab(QWidget):
     
     def set_zoom(self, percent: int):
         """Zoom seviyesini ayarlar."""
+        try:
+            percent = int(percent)
+        except (TypeError, ValueError):
+            percent = 100
+        percent = max(10, min(500, percent))
+
         if hasattr(self, 'pdf_view'):
             self.pdf_view.set_zoom(percent)
         elif hasattr(self, 'web_view') and self.web_view:
@@ -396,8 +539,9 @@ class DocumentTab(QWidget):
         elif hasattr(self, 'text_view'):
             # Text zoom (font size bazlı)
             font = self.text_view.font()
-            size = max(6, int(10 * (percent / 100.0)))
-            font.setPointSize(size)
+            size = max(6, int(round(10 * (percent / 100.0))))
+            if size > 0:
+                font.setPointSize(size)
             self.text_view.setFont(font)
     
     def cleanup(self):

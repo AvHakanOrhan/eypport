@@ -74,8 +74,10 @@ def get_icon(name: str, color: str = "#333333", size: int = 20) -> QIcon:
     pixmap.fill(Qt.GlobalColor.transparent)
     
     painter = QPainter(pixmap)
-    renderer.render(painter)
-    painter.end()
+    try:
+        renderer.render(painter)
+    finally:
+        painter.end()
     
     return QIcon(pixmap)
 
@@ -90,8 +92,10 @@ def get_pixmap(name: str, color: str = "#333333", size: int = 20) -> QPixmap:
     pixmap.fill(Qt.GlobalColor.transparent)
     
     painter = QPainter(pixmap)
-    renderer.render(painter)
-    painter.end()
+    try:
+        renderer.render(painter)
+    finally:
+        painter.end()
     
     return pixmap
 

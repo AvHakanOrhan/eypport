@@ -40,7 +40,7 @@ def main():
     app.setFont(default_font)
     
     # ── Loglama başlat ──
-    from src.utils.file_utils import setup_logging
+    from src.utils.file_utils import setup_logging, is_udf_like_zip
     logger = setup_logging()
     logger.info("EYP-Bak v1.0 başlatılıyor...")
     
@@ -63,7 +63,7 @@ def main():
             logger.info(f"CLI ile dosya açılıyor: {file_path}")
             # Bir frame sonra aç (UI tamamen yüklendikten sonra)
             from PySide6.QtCore import QTimer
-            if file_path.lower().endswith('.udf'):
+            if is_udf_like_zip(file_path):
                 QTimer.singleShot(100, lambda: window._open_udf_file(file_path))
             else:
                 QTimer.singleShot(100, lambda: window._open_package(file_path))

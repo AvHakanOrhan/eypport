@@ -26,7 +26,7 @@ from .core.eyp_handler import EYPHandler
 from .core.pdf_exporter import PDFExporter
 from .core.printer import Printer
 from .core.models import EYPPackage, EYPAttachment
-from .utils.file_utils import get_mime_category
+from .utils.file_utils import get_mime_category, is_udf_like_zip
 from .utils.settings import SettingsManager
 from .utils.lucide_icons import get_icon
 
@@ -675,20 +675,20 @@ class EYPViewerApp(QMainWindow):
             self,
             "EYP / KEP Paketi Aç",
             last_dir,
-            "Paketler (*.eyp *.zip *.eml *.imz);;UDF Belgeleri (*.udf);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
+            "Paketler (*.eyp *.zip *.eml *.imz);;UDF Belgeleri (*.udf *.zip);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
         )
         
         if file_path:
             self._settings.settings.last_open_directory = os.path.dirname(file_path)
             self._settings.save()
-            if file_path.lower().endswith(".udf"):
+            if is_udf_like_zip(file_path):
                 self._open_udf_file(file_path)
             else:
                 self._open_package(file_path)
 
     def _open_any_file(self, file_path: str):
         """Desteklenen dosya tipini uygun açma akışına yönlendirir."""
-        if file_path.lower().endswith(".udf"):
+        if is_udf_like_zip(file_path):
             self._open_udf_file(file_path)
         else:
             self._open_package(file_path)
@@ -697,17 +697,18 @@ class EYPViewerApp(QMainWindow):
         """Tek UDF dosyası seçme diyaloğu."""
         last_dir = self._settings.settings.last_open_directory or ""
 
-        file_path, _ = QFileDialog.getOpenFileName(
+        file_paths, _ = QFileDialog.getOpenFileNames(
             self,
             "UDF Belgesi Aç",
             last_dir,
-            "UDF Belgeleri (*.udf);;Tüm Dosyalar (*.*)"
+            "UDF Belgeleri (*.udf *.udf.zip);;Tüm Dosyalar (*.*)"
         )
 
-        if file_path:
-            self._settings.settings.last_open_directory = os.path.dirname(file_path)
+        if file_paths:
+            self._settings.settings.last_open_directory = os.path.dirname(file_paths[0])
             self._settings.save()
-            self._open_udf_file(file_path)
+            for file_path in file_paths:
+                self._open_udf_file(file_path)
 
     def _open_udf_file(self, file_path: str):
         """Tek başına duran UDF dosyasını görüntüleyiciye açar."""
@@ -741,11 +742,27 @@ class EYPViewerApp(QMainWindow):
 
             self._current_package = package
             self._settings.add_recent_file(file_path)
-            self._update_ui_for_package(package)
+            self._open_udf_package_as_tab(package)
         except FileNotFoundError as e:
             self._show_error("Dosya Bulunamadı", str(e))
         except Exception as e:
             self._show_error("UDF Açma Hatası", str(e))
+
+    def _open_udf_package_as_tab(self, package: EYPPackage):
+        """Tek UDF dosyasını mevcut sekmeleri kapatmadan yeni sekme olarak açar."""
+        version_suffix = f" [EYP {package.metadata.version}]" if package.metadata.version else ""
+        self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
+
+        self.metadata_panel.update_data(package)
+        self.welcome_panel.setVisible(False)
+        self.viewer_panel.setVisible(True)
+
+        if package.main_document:
+            self.viewer_panel.open_document(package.main_document, package)
+
+        self.toolbar.set_export_enabled(True)
+        self.toolbar.set_print_enabled(True)
+        self.status_bar.set_signature_status(f"[OK] {package.signature_status}", True)
     
     def _open_package(self, file_path: str):
         """EYP paketini açar ve UI'ı günceller."""
@@ -848,15 +865,28 @@ class EYPViewerApp(QMainWindow):
             if doc_tab:
                 from PySide6.QtPrintSupport import QPrinter, QPrintDialog
                 
-                # Asenkron WebEngine yazdırma işleminde objenin çöp toplayıcı tarafından 
-                # imha edilip programı çökertmesini önlemek için uygulamaya bağlıyoruz:
+                # Asenkron WebEngine yazdırma işleminde QPrinter'ın çöp toplayıcı tarafından
+                # imha edilip programı çökertmesini önlemek için uygulamaya bağlıyoruz.
                 self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
                 self._current_qprinter.setDocName(session.file_name)
                 
                 dialog = QPrintDialog(self._current_qprinter, self)
                 dialog.setWindowTitle("Yazdır")
                 if dialog.exec() == QPrintDialog.DialogCode.Accepted:
-                    doc_tab.print_document(self._current_qprinter)
+                    def _finish_web_print(ok: bool):
+                        if ok:
+                            self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
+                        else:
+                            self.status_bar.set_signature_status("Yazdırma tamamlanamadı.", False)
+                        self._current_qprinter = None
+
+                    def _start_web_print():
+                        if not doc_tab.print_document(self._current_qprinter, _finish_web_print):
+                            self._current_qprinter = None
+
+                    QTimer.singleShot(100, _start_web_print)
+                else:
+                    self._current_qprinter = None
             return
 
         if not session.is_pdf and not session.is_visual:
@@ -923,14 +953,18 @@ class EYPViewerApp(QMainWindow):
         event.ignore()
     
     def dropEvent(self, event: QDropEvent):
+        opened_udf = False
         for url in event.mimeData().urls():
             file_path = url.toLocalFile()
             if os.path.isfile(file_path):
                 ext = file_path.lower()
-                if ext.endswith('.udf'):
+                if is_udf_like_zip(file_path):
                     self._open_udf_file(file_path)
-                    break
+                    opened_udf = True
+                    continue
                 if ext.endswith('.eyp') or ext.endswith('.zip') or ext.endswith('.eml'):
+                    if opened_udf:
+                        continue
                     self._open_package(file_path)
                     break
     
