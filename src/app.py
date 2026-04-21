@@ -26,6 +26,7 @@ from .core.eyp_handler import EYPHandler
 from .core.pdf_exporter import PDFExporter
 from .core.printer import Printer
 from .core.models import EYPPackage, EYPAttachment
+from .utils.file_utils import get_mime_category
 from .utils.settings import SettingsManager
 from .utils.lucide_icons import get_icon
 
@@ -626,12 +627,13 @@ class EYPViewerApp(QMainWindow):
         """Sinyal/slot bağlantıları."""
         # Toolbar
         self.toolbar.open_file_clicked.connect(self._open_file_dialog)
+        self.toolbar.open_udf_clicked.connect(self._open_udf_dialog)
         self.toolbar.export_clicked.connect(self._export_all)
         self.toolbar.print_clicked.connect(self._print_current)
         self.toolbar.settings_clicked.connect(self._show_settings)
         
         # Welcome panel
-        self.welcome_panel.file_dropped.connect(self._open_package)
+        self.welcome_panel.file_dropped.connect(self._open_any_file)
         self.welcome_panel.file_browse_requested.connect(self._open_file_dialog)
         
         # Metadata panel → dosya seçimi
@@ -651,6 +653,7 @@ class EYPViewerApp(QMainWindow):
         """Klavye kısayollarını ayarlar."""
         # Ctrl+O: Dosya aç
         QShortcut(QKeySequence("Ctrl+O"), self, self._open_file_dialog)
+        QShortcut(QKeySequence("Ctrl+U"), self, self._open_udf_dialog)
         # Ctrl+P: Yazdır
         QShortcut(QKeySequence("Ctrl+P"), self, self._print_current)
         # Ctrl+E: Dışa aktar
@@ -671,14 +674,78 @@ class EYPViewerApp(QMainWindow):
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "EYP / KEP Paketi Aç",
-            "",
-            "Paketler (*.eyp *.zip *.eml *.imz);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
+            last_dir,
+            "Paketler (*.eyp *.zip *.eml *.imz);;UDF Belgeleri (*.udf);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
         )
         
         if file_path:
             self._settings.settings.last_open_directory = os.path.dirname(file_path)
             self._settings.save()
+            if file_path.lower().endswith(".udf"):
+                self._open_udf_file(file_path)
+            else:
+                self._open_package(file_path)
+
+    def _open_any_file(self, file_path: str):
+        """Desteklenen dosya tipini uygun açma akışına yönlendirir."""
+        if file_path.lower().endswith(".udf"):
+            self._open_udf_file(file_path)
+        else:
             self._open_package(file_path)
+
+    def _open_udf_dialog(self):
+        """Tek UDF dosyası seçme diyaloğu."""
+        last_dir = self._settings.settings.last_open_directory or ""
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "UDF Belgesi Aç",
+            last_dir,
+            "UDF Belgeleri (*.udf);;Tüm Dosyalar (*.*)"
+        )
+
+        if file_path:
+            self._settings.settings.last_open_directory = os.path.dirname(file_path)
+            self._settings.save()
+            self._open_udf_file(file_path)
+
+    def _open_udf_file(self, file_path: str):
+        """Tek başına duran UDF dosyasını görüntüleyiciye açar."""
+        try:
+            if not os.path.isfile(file_path):
+                raise FileNotFoundError(file_path)
+
+            attachment = EYPAttachment(
+                name=os.path.basename(file_path),
+                path=file_path,
+                relative_path=os.path.basename(file_path),
+                size_bytes=os.path.getsize(file_path),
+                category=get_mime_category(file_path),
+            )
+            if attachment.category != "udf":
+                attachment.category = "udf"
+
+            package = EYPPackage(
+                file_path=file_path,
+                file_name=os.path.basename(file_path),
+                package_type="udf",
+                main_document=attachment,
+                all_files=[attachment],
+                is_valid=True,
+                signature_status="Tek UDF dosyası",
+                total_size_bytes=attachment.size_bytes,
+                attachment_count=1,
+            )
+            package.metadata.version = ""
+            package.metadata.subject = "Tek UDF belgesi"
+
+            self._current_package = package
+            self._settings.add_recent_file(file_path)
+            self._update_ui_for_package(package)
+        except FileNotFoundError as e:
+            self._show_error("Dosya Bulunamadı", str(e))
+        except Exception as e:
+            self._show_error("UDF Açma Hatası", str(e))
     
     def _open_package(self, file_path: str):
         """EYP paketini açar ve UI'ı günceller."""
@@ -776,7 +843,7 @@ class EYPViewerApp(QMainWindow):
             QMessageBox.warning(self, "Yazdırma", "Yazdırılabilir belge bulunamadı.")
             return
             
-        if session.is_html or session.is_text or session.is_xml:
+        if session.is_html or session.is_text or session.is_xml or session.is_udf:
             doc_tab = self.viewer_panel.tab_widget.currentWidget()
             if doc_tab:
                 from PySide6.QtPrintSupport import QPrinter, QPrintDialog
@@ -850,7 +917,7 @@ class EYPViewerApp(QMainWindow):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 path = url.toLocalFile().lower()
-                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.eml'):
+                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.eml') or path.endswith('.udf'):
                     event.acceptProposedAction()
                     return
         event.ignore()
@@ -860,6 +927,9 @@ class EYPViewerApp(QMainWindow):
             file_path = url.toLocalFile()
             if os.path.isfile(file_path):
                 ext = file_path.lower()
+                if ext.endswith('.udf'):
+                    self._open_udf_file(file_path)
+                    break
                 if ext.endswith('.eyp') or ext.endswith('.zip') or ext.endswith('.eml'):
                     self._open_package(file_path)
                     break

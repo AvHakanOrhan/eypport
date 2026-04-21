@@ -20,6 +20,7 @@ class Toolbar(QWidget):
     
     # Sinyaller
     open_file_clicked = Signal()
+    open_udf_clicked = Signal()
     export_clicked = Signal()
     print_clicked = Signal()
     settings_clicked = Signal()
@@ -45,6 +46,10 @@ class Toolbar(QWidget):
         self.btn_open = self._create_button("folder-open", "DOSYA AÇ")
         self.btn_open.clicked.connect(self.open_file_clicked.emit)
         layout.addWidget(self.btn_open)
+
+        self.btn_open_udf = self._create_button("file-text", "UDF AÇ")
+        self.btn_open_udf.clicked.connect(self.open_udf_clicked.emit)
+        layout.addWidget(self.btn_open_udf)
         
         self.btn_export = self._create_button("download", "DIŞA AKTAR")
         self.btn_export.clicked.connect(self.export_clicked.emit)

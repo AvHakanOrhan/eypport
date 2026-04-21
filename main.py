@@ -57,12 +57,16 @@ def main():
         if os.path.exists(file_path) and (
             file_path.lower().endswith('.eyp') or 
             file_path.lower().endswith('.zip') or
-            file_path.lower().endswith('.imz')
+            file_path.lower().endswith('.imz') or
+            file_path.lower().endswith('.udf')
         ):
             logger.info(f"CLI ile dosya açılıyor: {file_path}")
             # Bir frame sonra aç (UI tamamen yüklendikten sonra)
             from PySide6.QtCore import QTimer
-            QTimer.singleShot(100, lambda: window._open_package(file_path))
+            if file_path.lower().endswith('.udf'):
+                QTimer.singleShot(100, lambda: window._open_udf_file(file_path))
+            else:
+                QTimer.singleShot(100, lambda: window._open_package(file_path))
     
     logger.info("Uygulama hazır.")
     

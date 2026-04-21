@@ -65,7 +65,7 @@ class WelcomePanel(QWidget):
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         
         # ── Desteklenen formatlar ──
-        formats_label = QLabel("Desteklenen: .eyp, .zip")
+        formats_label = QLabel("Desteklenen: .eyp, .zip, .udf")
         formats_label.setObjectName("welcomeFormats")
         formats_label.setFont(QFont("Segoe UI", 9))
         formats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -76,7 +76,7 @@ class WelcomePanel(QWidget):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 path = url.toLocalFile().lower()
-                if path.endswith('.eyp') or path.endswith('.zip'):
+                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.udf'):
                     event.acceptProposedAction()
                     self.setProperty("dragOver", True)
                     self.style().polish(self)
@@ -93,6 +93,6 @@ class WelcomePanel(QWidget):
         
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith('.eyp') or path.lower().endswith('.zip'):
+            if path.lower().endswith('.eyp') or path.lower().endswith('.zip') or path.lower().endswith('.udf'):
                 self.file_dropped.emit(path)
                 return
