@@ -43,7 +43,7 @@ class Toolbar(QWidget):
         layout.setSpacing(4)
         
         # ── Aksiyon Butonları ──
-        self.btn_open = self._create_button("folder-open", "DOSYA AÇ")
+        self.btn_open = self._create_button("folder-open", "EYP/EML DOSYASI AÇ")
         self.btn_open.clicked.connect(self.open_file_clicked.emit)
         layout.addWidget(self.btn_open)
 

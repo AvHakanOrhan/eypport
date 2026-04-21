@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
-from PySide6.QtCore import Signal, Qt, QSize
-from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter
+from PySide6.QtCore import Signal, Qt, QSize, QMarginsF
+from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrinter
 
 from ..core.document_session import DocumentSession
@@ -327,7 +327,7 @@ class DocumentTab(QWidget):
 
         self._pdf_print_finished_callback = _on_pdf_print_finished
         self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
-        self.web_view.page().printToPdf(output_file)
+        self.web_view.page().printToPdf(output_file, self._web_pdf_page_layout())
 
     def _print_web_via_pdf(self, printer, finished_callback=None):
         """WebEngine içeriğini önce geçici PDF'ye, sonra seçili yazıcıya gönderir."""
@@ -361,7 +361,18 @@ class DocumentTab(QWidget):
 
         self._pdf_print_finished_callback = _on_pdf_print_finished
         self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
-        self.web_view.page().printToPdf(temp_pdf)
+        self.web_view.page().printToPdf(temp_pdf, self._web_pdf_page_layout())
+
+    def _web_pdf_page_layout(self) -> QPageLayout:
+        """A4 full-page layout for WebEngine HTML/UDF print output."""
+        layout = QPageLayout(
+            QPageSize(QPageSize.PageSizeId.A4),
+            QPageLayout.Orientation.Portrait,
+            QMarginsF(0, 0, 0, 0),
+            QPageLayout.Unit.Millimeter,
+        )
+        layout.setMode(QPageLayout.Mode.FullPageMode)
+        return layout
 
     def _print_pdf_file_to_printer(self, pdf_path: str, printer) -> bool:
         """PDF dosyasını pixmap sayfalara çevirip seçili QPrinter'a basar."""

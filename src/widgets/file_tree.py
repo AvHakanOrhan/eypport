@@ -7,7 +7,7 @@ Her dosya için boyut ve imza rozeti gösterir.
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QHBoxLayout, QFrame, QSizePolicy
+    QHBoxLayout, QFrame, QSizePolicy, QPushButton
 )
 from PySide6.QtCore import Signal, Qt, QSize
 from PySide6.QtGui import QFont, QColor, QIcon
@@ -37,7 +37,10 @@ class FileTree(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("fileTree")
+        self._current_package: EYPPackage | None = None
         self._attachments: list[EYPAttachment] = []
+        self._show_signature_package_info = False
+        self._hidden_signature_package_count = 0
         self._setup_ui()
     
     def _setup_ui(self):
@@ -53,6 +56,28 @@ class FileTree(QWidget):
         self.header_label.setFixedHeight(28)
         self.header_label.setContentsMargins(12, 6, 12, 4)
         layout.addWidget(self.header_label)
+
+        self.details_button = QPushButton()
+        self.details_button.setObjectName("signaturePackageToggle")
+        self.details_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.details_button.setFlat(True)
+        self.details_button.setVisible(False)
+        self.details_button.clicked.connect(self._toggle_signature_package_files)
+        self.details_button.setStyleSheet("""
+            QPushButton {
+                color: #64748B;
+                background: transparent;
+                border: none;
+                text-align: left;
+                padding: 2px 12px 6px 12px;
+                font: 9px "Segoe UI";
+            }
+            QPushButton:hover {
+                color: #2563EB;
+                text-decoration: underline;
+            }
+        """)
+        layout.addWidget(self.details_button)
         
         # Dosya listesi
         self.file_list = QListWidget()
@@ -64,8 +89,10 @@ class FileTree(QWidget):
     
     def update_files(self, package: EYPPackage):
         """Dosya listesini günceller ve akıllı sıralama uygular."""
+        self._current_package = package
         self.file_list.clear()
         self._attachments.clear()
+        self._hidden_signature_package_count = 0
         
         # 1. Tüm ekleri topla ve sırala
         all_items = []
@@ -82,6 +109,9 @@ class FileTree(QWidget):
             # Main document zaten eklendiyse tekrar ekleme (bazı paketlerde her iki listede olabilir)
             if package.main_document and att.path == package.main_document.path:
                 continue
+            if self._is_signature_package_info_file(att) and not self._show_signature_package_info:
+                self._hidden_signature_package_count += 1
+                continue
             all_items.append((att, False))
             
         # 2. Listeye ekle
@@ -91,6 +121,43 @@ class FileTree(QWidget):
             
         # Başlık güncelle
         self.header_label.setText(f"EKLER ({len(all_items)} Adet)")
+        self._update_signature_package_toggle()
+
+    def _toggle_signature_package_files(self):
+        """Imza ve paket bilgileri grubunu goster/gizle."""
+        self._show_signature_package_info = not self._show_signature_package_info
+        if self._current_package:
+            self.update_files(self._current_package)
+
+    def _update_signature_package_toggle(self):
+        """Gizlenen imza/paket dosyalari icin kullanici dostu anahtari gunceller."""
+        if self._show_signature_package_info:
+            self.details_button.setText("İmza ve paket bilgilerini gizle")
+            self.details_button.setVisible(True)
+        elif self._hidden_signature_package_count > 0:
+            self.details_button.setText(
+                f"{self._hidden_signature_package_count} imza ve paket bilgisi gizlendi. Göster"
+            )
+            self.details_button.setVisible(True)
+        else:
+            self.details_button.setVisible(False)
+
+    def _is_signature_package_info_file(self, attachment: EYPAttachment) -> bool:
+        """Avukat icin gunluk listede gizlenebilecek imza/paket destek dosyalari."""
+        name = attachment.name.lower().replace("\\", "/")
+        signature_package_exts = (
+            ".imz",
+            ".sgn",
+            ".p7s",
+            ".p7m",
+            ".rels",
+            ".xml.rels",
+        )
+        if any(name.endswith(ext) for ext in signature_package_exts):
+            return True
+        if name.endswith(".xml") and attachment.category == "xml":
+            return True
+        return "[content_types].xml" in name
 
     def _get_sort_priority(self, attachment: EYPAttachment, package: EYPPackage) -> int:
         """
@@ -156,6 +223,9 @@ class FileTree(QWidget):
         """Listeyi temizler."""
         self.file_list.clear()
         self._attachments.clear()
+        self._current_package = None
+        self._hidden_signature_package_count = 0
+        self.details_button.setVisible(False)
         self.header_label.setText("EKLER")
 
 
