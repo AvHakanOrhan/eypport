@@ -74,8 +74,9 @@ def get_mime_category(file_path: str) -> str:
         '.udf': 'udf',
         '.xml': 'xml',
         '.rels': 'xml',
-        '.imz': 'xml',
-        '.p7s': 'xml',
+        '.imz': 'signature',
+        '.p7s': 'signature',
+        '.p7m': 'signature',
         '.txt': 'text',
         '.html': 'html', '.htm': 'html', '.eml': 'html',
     }

@@ -13,7 +13,7 @@ from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTabWidget, QTabBar,
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
-    QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit
+    QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
 from PySide6.QtCore import Signal, Qt, QSize
 from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent
@@ -146,11 +146,11 @@ class DocumentTab(QWidget):
             if self.session.has_multiple_pages:
                 nav_bar = self._create_page_nav()
                 layout.addWidget(nav_bar)
-        elif self.session.is_xml or self.session.is_text or self.session.is_html:
+        elif self.session.is_xml or self.session.is_text or self.session.is_html or self.session.is_signature or self.session.is_udf:
             self.web_view = None
             self.text_view = None
             
-            if self.session.is_html:
+            if self.session.is_html or self.session.is_udf:
                 # E-posta vs HTML içeriğini WebEngine ile destekleme
                 try:
                     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -165,7 +165,6 @@ class DocumentTab(QWidget):
                     
                     layout.addWidget(self.web_view)
                 except ImportError:
-                    from PySide6.QtWidgets import QTextBrowser
                     self.text_view = QTextBrowser()
                     self.text_view.setOpenExternalLinks(True)
                     self.text_view.setObjectName("xmlViewer")
@@ -245,6 +244,13 @@ class DocumentTab(QWidget):
                 self.text_view.setHtml(html_text)
         elif self.session.is_xml:
             self.text_view.setPlainText(self.session.get_xml_content())
+        elif self.session.is_signature:
+            self.text_view.setPlainText(self.session.get_signature_content())
+        elif self.session.is_udf:
+            if hasattr(self, 'web_view') and self.web_view:
+                self.web_view.setHtml(self.session.get_udf_html())
+            elif hasattr(self, 'text_view') and self.text_view:
+                self.text_view.setHtml(self.session.get_udf_html())
         elif self.session.is_text:
             self.text_view.setPlainText(self.session.get_text_content())
             
@@ -385,6 +391,8 @@ class DocumentTab(QWidget):
         """Zoom seviyesini ayarlar."""
         if hasattr(self, 'pdf_view'):
             self.pdf_view.set_zoom(percent)
+        elif hasattr(self, 'web_view') and self.web_view:
+            self.web_view.setZoomFactor(max(0.25, percent / 100.0))
         elif hasattr(self, 'text_view'):
             # Text zoom (font size bazlı)
             font = self.text_view.font()

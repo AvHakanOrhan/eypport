@@ -24,6 +24,7 @@ FILE_CATEGORY_MAP = {
     'document': ('file-text',  '#2563EB', 'DOC'),
     'udf':      ('lock',       '#7C3AED', 'UDF'),
     'xml':      ('file',       '#EA580C', 'XML'),
+    'signature':('lock',       '#B45309', 'IMZA'),
     'generic':  ('file',       '#64748B', 'FILE'),
 }
 
@@ -118,7 +119,7 @@ class FileTree(QWidget):
             return 1
         if cat == 'image':
             return 2
-        if cat in ['xml', 'text', 'document']:
+        if cat in ['xml', 'text', 'document', 'signature']:
             return 3
             
         return 4
