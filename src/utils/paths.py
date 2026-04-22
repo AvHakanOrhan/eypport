@@ -20,7 +20,7 @@ def bundle_root() -> Path:
     """
     Salt okunur kaynak dosyaların kök dizini.
     
-    Dev:    Proje kökü (eyp-bak/)
+    Dev:    Proje kökü (EypPort/)
     Frozen: sys._MEIPASS (PyInstaller geçici dizin)
     """
     if is_frozen():
@@ -32,12 +32,12 @@ def user_data_dir() -> Path:
     """
     Yazılabilir kullanıcı veri dizini.
     
-    Dev:    Proje kökü (eyp-bak/)
-    Frozen: %LOCALAPPDATA%/EYP-Bak/
+    Dev:    Proje kökü (EypPort/)
+    Frozen: %LOCALAPPDATA%/EypPort/
     """
     if is_frozen():
         base = Path(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')))
-        data_dir = base / 'EYP-Bak'
+        data_dir = base / 'EypPort'
     else:
         data_dir = bundle_root()
     

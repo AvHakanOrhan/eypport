@@ -794,8 +794,8 @@ class DocumentSession:
   <style>
     body {{ margin: 0; background: #dfe8ef; }}
     .frame {{
-      width: 794px;
-      height: 1123px;
+      width: 840px;
+      height: 1188px;
       margin: 24px auto;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
       background: #fff;
@@ -826,8 +826,8 @@ class DocumentSession:
   <style>
     body {{ margin: 0; background: #eef3f7; font-family: "Times New Roman", "Noto Serif", Georgia, serif; }}
     .page {{
-      width: 794px;
-      min-height: 1123px;
+      width: 840px;
+      min-height: 1188px;
       margin: 24px auto;
       padding: 36px 52px;
       box-sizing: border-box;
@@ -863,8 +863,8 @@ class DocumentSession:
   <style>
     body {{ margin: 0; background: #eef3f7; font-family: "Segoe UI", sans-serif; color: #111; }}
     .page {{
-      width: 794px;
-      min-height: 1123px;
+      width: 840px;
+      min-height: 1188px;
       margin: 24px auto;
       padding: 36px 52px;
       box-sizing: border-box;
@@ -1090,6 +1090,11 @@ class DocumentSession:
         if not self._is_udf_plain_tab_continuation_row(paragraph, row_text):
             return ""
 
+        if self._is_udf_tabular_continuation_row(paragraph):
+            continuation = self._render_udf_label_continuation_row(paragraph, context)
+            if continuation:
+                return continuation
+
         parts = []
         for child in paragraph:
             if child.tag not in ("content", "field", "space", "tab"):
@@ -1106,6 +1111,44 @@ class DocumentSession:
         style = self._build_udf_block_style(paragraph)
         style = f"{style};padding-left:{context.plain_tab_continuation_indent_px:.0f}px;text-align:left"
         return f'<div class="udf-paragraph udf-label-continuation" style="{style}">{"".join(parts)}</div>'
+
+    def _render_udf_label_continuation_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
+        """Render tab-starting continuation rows with the same columns as label rows."""
+        value_parts = []
+        skipping_leading_gap = True
+        for child in paragraph:
+            if child.tag not in ("content", "field", "space", "tab"):
+                continue
+            if child.tag == "tab":
+                text = "\t"
+            elif child.tag == "field":
+                text = self._extract_udf_field_text(child, context.cdata_text)
+            else:
+                text = self._extract_udf_text_slice(context.cdata_text, child)
+            if skipping_leading_gap:
+                text = text.lstrip(" \t")
+                if not text:
+                    continue
+                skipping_leading_gap = False
+            value_text = escape(text.replace(chr(9), " "))
+            value_parts.append(
+                f'<span style="{self._build_udf_text_style(child)}">{value_text}</span>'
+            )
+
+        if not value_parts:
+            return ""
+
+        row_style = self._build_udf_label_value_row_style(paragraph)
+        label_style = self._build_udf_label_cell_style(paragraph)
+        colon_style = self._build_udf_colon_cell_style(paragraph)
+        value_style = self._build_udf_value_cell_style(paragraph)
+        return (
+            f'<div class="udf-paragraph udf-label-row udf-label-continuation" style="{row_style}">'
+            f'<span class="udf-label-cell" style="{label_style}"></span>'
+            f'<span class="udf-label-colon" style="{colon_style}"></span>'
+            f'<span class="udf-value-cell" style="{value_style}">{"".join(value_parts)}</span>'
+            f'</div>'
+        )
 
     def _is_udf_structured_colon_row(self, paragraph: ET.Element) -> bool:
         """Belge metadata satırlarında ':' karakterini kolon ayırıcı olarak yorumlar."""
@@ -1167,6 +1210,14 @@ class DocumentSession:
         if row_text.strip().isupper() and len(row_text.strip()) > 12:
             return False
         return True
+
+    def _is_udf_tabular_continuation_row(self, paragraph: ET.Element) -> bool:
+        """Continuation rows in repeating label groups keep the parent tab columns."""
+        return (
+            paragraph.attrib.get("RepeatingLabel") == "true"
+            and self._safe_float(paragraph.attrib.get("Hanging")) > 0
+            and self._first_udf_tab_stop(paragraph.attrib.get("TabSet")) > 0
+        )
 
     def _is_udf_plain_tab_continuation_text(self, row_text: str) -> bool:
         """Continuation rows in petition templates start with literal tab spacing."""
@@ -1245,7 +1296,7 @@ class DocumentSession:
         footers: list[ET.Element],
     ) -> float:
         """Sayfa içinde ana içerik için yaklaşık kullanılabilir yüksekliği hesaplar."""
-        height_pt = 841.89
+        height_pt = 891.0
         page_format = root.find("./properties/pageFormat")
         padding_top = self._pt_to_px(14.17)
         padding_bottom = self._pt_to_px(14.17)
@@ -1253,7 +1304,7 @@ class DocumentSession:
         if page_format is not None:
             orientation = page_format.attrib.get("paperOrientation", "1")
             if orientation == "0" or orientation == "2":
-                height_pt = 595.28
+                height_pt = 630.0
             top = self._safe_float(page_format.attrib.get("topMargin"))
             bottom = self._safe_float(page_format.attrib.get("bottomMargin"))
             padding_top = self._pt_to_px(top) if top > 0 else padding_top
@@ -2002,7 +2053,7 @@ class DocumentSession:
     def _inject_udf_parse_warning(self, html: str, warning: str) -> str:
         """Zengin UDF önizlemesine kısa parse uyarısı ekler."""
         banner = (
-            '<div style="max-width:794px;margin:16px auto 0;padding:10px 14px;'
+            '<div style="max-width:840px;margin:16px auto 0;padding:10px 14px;'
             'box-sizing:border-box;border-left:4px solid #d97706;'
             'background:#fff7ed;color:#7c2d12;font:13px Arial, sans-serif;">'
             f"{escape(warning)}</div>"
@@ -2347,8 +2398,8 @@ class DocumentSession:
       color: #111;
       background: #fff;
       margin: 24px auto;
-      width: 794px;
-      min-height: 1123px;
+      width: 840px;
+      min-height: 1188px;
       padding: 36px 52px;
       box-sizing: border-box;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
@@ -2366,8 +2417,8 @@ class DocumentSession:
         page_format = root.find("./properties/pageFormat")
 
         # A4 portrait
-        width_pt = 595.28
-        min_height_pt = 841.89
+        width_pt = 630.0
+        min_height_pt = 891.0
         padding = (
             self._pt_to_px(14.17),
             self._pt_to_px(28.35),
@@ -2378,7 +2429,7 @@ class DocumentSession:
         if page_format is not None:
             orientation = page_format.attrib.get("paperOrientation", "1")
             if orientation == "0" or orientation == "2":
-                width_pt, min_height_pt = 841.89, 595.28
+                width_pt, min_height_pt = 891.0, 630.0
 
             top = self._safe_float(page_format.attrib.get("topMargin"))
             right = self._safe_float(page_format.attrib.get("rightMargin"))

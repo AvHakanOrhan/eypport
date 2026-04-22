@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
-from PySide6.QtCore import Signal, Qt, QSize, QMarginsF
+from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer
 from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QPageLayout, QPageSize
 from PySide6.QtPrintSupport import QPrinter
 
@@ -44,28 +44,40 @@ class PDFGraphicsView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         
         self._zoom_factor = 1.0
         self._min_zoom_factor = 0.1
         self._initial_fit_done = False
+        self._auto_fit_enabled = True
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self._pixmap_item: Optional[QGraphicsPixmapItem] = None
     
     def set_pixmap(self, pixmap: QPixmap):
         """Sayfayı görüntüler."""
+        self.resetTransform()
+        self._zoom_factor = 1.0
+        self._min_zoom_factor = 0.1
+        self._initial_fit_done = False
+        self._auto_fit_enabled = True
         self._scene.clear()
         self._pixmap_item = self._scene.addPixmap(pixmap)
         self._scene.setSceneRect(pixmap.rect().toRectF())
         self.fit_to_width()
+        self._reset_page_position()
+        QTimer.singleShot(0, self.fit_to_width)
     
     def fit_to_width(self):
-        """Genişliğe sığdır."""
+        """Sayfayi gorunume sigdir."""
         if self._pixmap_item:
             scene_rect = self._scene.sceneRect()
             view_width = self.viewport().width()
-            if scene_rect.width() > 0:
-                factor = view_width / scene_rect.width()
+            view_height = self.viewport().height()
+            if scene_rect.width() > 0 and scene_rect.height() > 0:
+                width_factor = view_width / scene_rect.width()
+                height_factor = view_height / scene_rect.height()
+                factor = min(width_factor, height_factor)
                 self.resetTransform()
                 self.scale(factor, factor)
                 self._zoom_factor = factor
@@ -76,9 +88,16 @@ class PDFGraphicsView(QGraphicsView):
                     self._initial_fit_done = True
                 
                 self._emit_zoom()
+                self._reset_page_position()
+
+    def _reset_page_position(self):
+        """Sayfa gecisinde ilk acilis konumuna doner."""
+        self.horizontalScrollBar().setValue(self.horizontalScrollBar().minimum())
+        self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
     
     def set_zoom(self, percent: int):
         """Zoom değerini yüzde olarak ayarlar."""
+        self._auto_fit_enabled = False
         try:
             percent = int(percent)
         except (TypeError, ValueError):
@@ -95,6 +114,7 @@ class PDFGraphicsView(QGraphicsView):
     
     def wheelEvent(self, event: QWheelEvent):
         """Fare tekerleği ile doğrudan zoom."""
+        self._auto_fit_enabled = False
         delta = event.angleDelta().y()
         
         # Zoom hızı (Tekerlek yönüne göre)
@@ -113,6 +133,11 @@ class PDFGraphicsView(QGraphicsView):
             
         # Olayı tüket (Standart scroll'u engellemek için)
         event.accept()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._auto_fit_enabled and self._pixmap_item:
+            self.fit_to_width()
     
     def _emit_zoom(self):
         """Zoom sinyali gönderir."""

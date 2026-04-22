@@ -13,7 +13,7 @@ from datetime import datetime
 from .paths import logs_dir
 
 
-def setup_logging(app_name: str = "EYP-Bak") -> logging.Logger:
+def setup_logging(app_name: str = "EypPort") -> logging.Logger:
     """Uygulama loglama altyapısını kurar."""
     logger = logging.getLogger(app_name)
     logger.setLevel(logging.DEBUG)

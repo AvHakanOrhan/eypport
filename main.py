@@ -1,5 +1,5 @@
 """
-EYP-Bak — E-Yazışma Paketi İzleyici
+EypPort — E-Yazışma Paketi İzleyici
 Ana Giriş Noktası (Entry Point)
 
 PySide6 (Qt 6 Widgets) tabanlı masaüstü uygulaması.
@@ -13,7 +13,7 @@ def main():
     # ── Windows AppUserModelID (görev çubuğu ikon ayrıştırma) ──
     try:
         import ctypes
-        app_id = "eyp-bak.viewer.1.0"
+        app_id = "eypport.viewer.1.0"
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
     except Exception:
         pass
@@ -30,9 +30,9 @@ def main():
 
     # ── QApplication oluştur ──
     app = QApplication(sys.argv)
-    app.setApplicationName("EYP-Bak")
+    app.setApplicationName("EypPort")
     app.setApplicationVersion("1.0.0")
-    app.setOrganizationName("EYP-Bak")
+    app.setOrganizationName("EypPort")
     
     # ── Varsayılan font (Global) ──
     from PySide6.QtGui import QFont
@@ -42,12 +42,12 @@ def main():
     # ── Loglama başlat ──
     from src.utils.file_utils import setup_logging, is_udf_like_zip
     logger = setup_logging()
-    logger.info("EYP-Bak v1.0 başlatılıyor...")
+    logger.info("EypPort v1.0 başlatılıyor...")
     
     # ── Ana pencere ──
-    from src.app import EYPViewerApp
+    from src.app import EypPortApp
     
-    window = EYPViewerApp()
+    window = EypPortApp()
     
     window.show()
     

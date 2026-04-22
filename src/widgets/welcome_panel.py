@@ -38,7 +38,7 @@ class WelcomePanel(QWidget):
         layout.addWidget(icon_label)
         
         # ── Ana başlık ──
-        title = QLabel("E-Yazışma Paketi İzleyici")
+        title = QLabel("EypPort")
         title.setObjectName("welcomeTitle")
         title.setFont(QFont("Segoe UI", 22, QFont.Weight.Bold))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)

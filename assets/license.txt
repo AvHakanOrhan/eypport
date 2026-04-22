@@ -1,8 +1,8 @@
-EYP-BAK YAZILIM LİSANS SÖZLEŞMESİ
+EYPPORT YAZILIM LİSANS SÖZLEŞMESİ
 
 1. TARAFLAR VE KONU
 
-İşbu sözleşme, EYP-Bak uygulamasının (bundan sonra "Yazılım" olarak anılacaktır) lisans sahibi Av. Hakan Orhan ile Yazılımı cihazına indiren, kuran veya kullanan kişi (bundan sonra "Kullanıcı" olarak anılacaktır) arasında akdedilmiştir. Yazılımın kullanımı, işbu sözleşme şartlarının kabulüne bağlıdır.
+İşbu sözleşme, EypPort uygulamasının (bundan sonra "Yazılım" olarak anılacaktır) lisans sahibi Av. Hakan Orhan ile Yazılımı cihazına indiren, kuran veya kullanan kişi (bundan sonra "Kullanıcı" olarak anılacaktır) arasında akdedilmiştir. Yazılımın kullanımı, işbu sözleşme şartlarının kabulüne bağlıdır.
 
 2. LİSANS KAPSAMI
 

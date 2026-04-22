@@ -3,7 +3,7 @@ import shutil
 import os
 
 class TempManager:
-    def __init__(self, prefix="eypbak_"):
+    def __init__(self, prefix="eypport_"):
         self.base_dir = tempfile.mkdtemp(prefix=prefix)
 
     def get_temp_dir(self) -> str:

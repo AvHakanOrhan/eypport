@@ -17,7 +17,7 @@ class TempManager:
     
     _instance = None
     
-    def __init__(self, prefix: str = "eypbak_"):
+    def __init__(self, prefix: str = "eypport_"):
         self._base_dir = Path(tempfile.mkdtemp(prefix=prefix))
         self._package_dirs: list[Path] = []
         

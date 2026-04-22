@@ -1,2 +1,2 @@
-# EYP-Bak — E-Yazışma Paketi İzleyici
+# EypPort — E-Yazışma Paketi İzleyici
 # PySide6 (Qt 6 Widgets) tabanlı masaüstü uygulaması

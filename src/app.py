@@ -1,7 +1,7 @@
 """
 app.py — Ana Uygulama Penceresi (QMainWindow)
 
-EYP-Bak'ın merkezi kontrol noktası.
+EypPort'un merkezi kontrol noktası.
 4 bölgeli layout: Toolbar + MetadataPanel + ViewerPanel + StatusBar
 
 Tüm widget'ları birleştirir ve sinyal/slot bağlantılarını kurar.
@@ -482,9 +482,9 @@ QMessageBox QPushButton:hover {
 """
 
 
-class EYPViewerApp(QMainWindow):
+class EypPortApp(QMainWindow):
     """
-    EYP-Bak Ana Uygulama Penceresi.
+    EypPort Ana Uygulama Penceresi.
     
     Layout:
     ┌──────────────────────────────────────────┐
@@ -498,7 +498,7 @@ class EYPViewerApp(QMainWindow):
     └──────────────────────────────────────────┘
     """
     
-    APP_TITLE = "EYP-BAK v1.0"
+    APP_TITLE = "EypPort v1.0"
     
     def __init__(self):
         super().__init__()
@@ -908,7 +908,7 @@ class EYPViewerApp(QMainWindow):
         # Basit tema değiştirme (genişletilebilir)
         QMessageBox.information(
             self, "Ayarlar",
-            "EYP-Bak v1.0\n\n"
+            "EypPort v1.0\n\n"
             "E-Yazışma Paketi İzleyici\n"
             "PySide6 Qt 6 Widgets tabanlı\n\n"
             "Açık Kaynak Proje"
