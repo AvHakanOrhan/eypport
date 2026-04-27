@@ -268,6 +268,33 @@ QTabBar::tab:hover:!selected {
     color: #E2E8F0;
 }
 
+#udfDebugBar {
+    background-color: #F8FAFC;
+    border-bottom: 1px solid #E2E8F0;
+}
+
+#udfDebugLabel {
+    color: #475569;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+#udfDebugButton {
+    background-color: #FFFFFF;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+#udfDebugButton:hover {
+    background-color: #EFF6FF;
+    border-color: #93C5FD;
+    color: #1565C0;
+}
+
 #pdfView {
     background-color: #E2E8F0;
     border: none;

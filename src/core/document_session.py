@@ -8,8 +8,11 @@ Her aÃ§Ä±k sekme iÃ§in bir DocumentSession Ã¶rneÄŸi.
 import os
 import re
 import string
+import struct
+import math
 import zipfile
 import base64
+import zlib
 import xml.etree.ElementTree as ET
 from html import escape
 from collections import OrderedDict
@@ -34,6 +37,7 @@ class UDFRenderContext:
     list_format_overrides: dict[str, str] = field(default_factory=dict)
     pending_list_format: str = ""
     plain_tab_continuation_indent_px: float = 0.0
+    list_continuation_left_indent: float = 0.0
 
 
 @dataclass
@@ -286,6 +290,12 @@ class DocumentSession:
         if zipfile.is_zipfile(self.file_path):
             return self._get_udf_zip_preview()
 
+        recovered_content_xml = self._recover_udf_local_zip_content_xml()
+        if recovered_content_xml:
+            preview = self._render_udf_content_xml_preview(recovered_content_xml)
+            if preview:
+                return preview
+
         content = self._read_safe_text()
         if not content.startswith("Error: Binary Content"):
             return content
@@ -325,6 +335,29 @@ class DocumentSession:
             return ""
 
         if not zipfile.is_zipfile(self.file_path):
+            recovered_content_xml = self._recover_udf_local_zip_content_xml()
+            if recovered_content_xml:
+                cdata_preview = self._extract_udf_cdata_from_xml(recovered_content_xml)
+                if cdata_preview and cdata_preview.lstrip().lower().startswith(r"{\rtf"):
+                    rtf_html = self._rtf_to_html(cdata_preview)
+                    return rtf_html if rtf_html else self._wrap_html_pre(cdata_preview)
+                root, cdata_text, parse_warning = self._parse_udf_content_xml(recovered_content_xml)
+                if root is None:
+                    fallback_text = cdata_text or self.get_udf_content()
+                    if parse_warning and cdata_text:
+                        fallback_text = f"{parse_warning}\n\n{fallback_text}"
+                    return self._wrap_html_pre(fallback_text)
+                context = UDFRenderContext(
+                    cdata_text=(cdata_text or self._extract_content_cdata(root)),
+                    images={},
+                    document_properties={},
+                    signer_names=[],
+                    styles=self._extract_udf_styles(root),
+                )
+                rendered_html = self._render_udf_document_html(root, context)
+                if parse_warning:
+                    return self._inject_udf_parse_warning(rendered_html, parse_warning)
+                return rendered_html
             return self._wrap_html_pre(self.get_udf_content())
 
         try:
@@ -414,6 +447,55 @@ class DocumentSession:
                 return self._build_udf_summary_text(info)
         except Exception as e:
             return f"UDF ZIP Ã¶nizleme hatasÄ±: {e}"
+
+    def _recover_udf_local_zip_content_xml(self) -> str:
+        """Merkezi dizini eksik tek-entry UDF ZIP'lerinden content.xml kurtar."""
+        if not os.path.exists(self.file_path):
+            return ""
+        try:
+            with open(self.file_path, "rb") as f:
+                data = f.read()
+        except Exception:
+            return ""
+        return self._extract_content_xml_from_local_zip_bytes(data)
+
+    def _extract_content_xml_from_local_zip_bytes(self, data: bytes) -> str:
+        """PK local header ile başlayan bozuk ZIP'ten content.xml içeriğini çıkar."""
+        if len(data) < 30 or not data.startswith(b"PK\x03\x04"):
+            return ""
+        try:
+            (
+                _version,
+                _flags,
+                compression,
+                _mod_time,
+                _mod_date,
+                _crc32,
+                compressed_size,
+                _uncompressed_size,
+                name_length,
+                extra_length,
+            ) = struct.unpack("<HHHHHIIIHH", data[4:30])
+            name_start = 30
+            name_end = name_start + name_length
+            extra_end = name_end + extra_length
+            if extra_end > len(data):
+                return ""
+            entry_name = data[name_start:name_end].decode("utf-8", errors="replace").lower()
+            if entry_name.replace("\\", "/") != "content.xml":
+                return ""
+            payload = data[extra_end:]
+            if compressed_size > 0:
+                payload = payload[:compressed_size]
+            if compression == 0:
+                raw = payload
+            elif compression == 8:
+                raw = zlib.decompress(payload, -15)
+            else:
+                return ""
+            return raw.decode("utf-8", errors="replace")
+        except Exception:
+            return ""
 
     def _inspect_udf_package(self, zip_file: zipfile.ZipFile) -> UDFPackageInfo:
         """ZIP iÃ§eriÄŸine bakarak UDF profilini tespit eder."""
@@ -908,11 +990,33 @@ class DocumentSession:
 
     def _render_udf_paragraph(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
         """Paragraf dÃ¼ÄŸÃ¼mÃ¼nÃ¼ HTML'e Ã§evirir."""
+        if paragraph.attrib.get("SplitListContinuation") == "true":
+            return self._render_udf_split_list_continuation(paragraph, context)
+
+        if self._is_udf_inline_numbered_tab_row(paragraph, context):
+            rendered = self._render_udf_inline_numbered_tab_row(paragraph, context)
+            if rendered:
+                return rendered
+
         paragraph_kind = self._classify_udf_paragraph(paragraph, context)
         if paragraph_kind == "label_value":
             rendered = self._render_udf_label_value_row(paragraph, context)
             if rendered:
                 return rendered
+        if paragraph_kind == "plain_tab_label":
+            rendered = self._render_udf_plain_tab_label_row(paragraph, context)
+            if rendered:
+                return rendered
+
+        if paragraph_kind == "list_continuation":
+            continuation = self._render_udf_list_value_continuation(paragraph, context)
+            if continuation:
+                return continuation
+
+        if paragraph_kind == "hanging_value_continuation":
+            continuation = self._render_udf_hanging_value_continuation_row(paragraph, context)
+            if continuation:
+                return continuation
 
         if paragraph_kind == "tab_continuation":
             continuation = self._render_udf_plain_tab_continuation_row(paragraph, context)
@@ -938,14 +1042,18 @@ class DocumentSession:
             if rendered:
                 parts.append(rendered)
 
-        if not parts and not list_marker:
+        plain_text = self._extract_udf_structured_row_text(paragraph, context)
+        if not plain_text.strip() and not list_marker:
+            parts = ["<br>"]
+        elif not parts and not list_marker:
             parts.append("<br>")
 
-        plain_text = self._extract_udf_structured_row_text(paragraph, context)
         if not plain_text.strip():
             context.plain_tab_continuation_indent_px = 0.0
+            context.list_continuation_left_indent = 0.0
 
         if list_marker:
+            context.list_continuation_left_indent = self._safe_float(paragraph.attrib.get("LeftIndent"))
             marker_style = self._build_udf_list_marker_style(paragraph)
             return self._render_udf_list_paragraph(paragraph_style, list_marker, "".join(parts), marker_style)
 
@@ -961,12 +1069,64 @@ class DocumentSession:
         """Render numbered/bulleted paragraphs with hanging continuation alignment."""
         if not content_html:
             content_html = "<br>"
+        marker_width_em = 2.1
+        column_gap_em = 0.45
+        context_indent_px = self._pt_to_px(self._safe_float(getattr(self, "_udf_current_list_left_indent_pt", 0.0)))
         return (
             f'<div class="udf-paragraph udf-list-row" style="{paragraph_style}">'
             f'<span class="udf-list-marker" style="{marker_style}">{escape(marker)}</span>'
             f'<span class="udf-list-content">{content_html}</span>'
             f'</div>'
         )
+
+    def _render_udf_split_list_continuation(
+        self,
+        paragraph: ET.Element,
+        context: UDFRenderContext,
+    ) -> str:
+        """Continue a split list item on the next page without repeating its marker."""
+        paragraph_style = self._build_udf_block_style(paragraph)
+        parts = []
+        last_inline_idx = -1
+        for idx, child in enumerate(paragraph):
+            if child.tag in ("content", "space", "field", "tab"):
+                last_inline_idx = idx
+
+        for idx, child in enumerate(paragraph):
+            rendered = self._render_udf_inline(
+                child,
+                context,
+                trim_trailing_newline=(idx == last_inline_idx),
+            )
+            if rendered:
+                parts.append(rendered)
+
+        content_html = "".join(parts) if parts else "<br>"
+        return (
+            f'<div class="udf-paragraph udf-list-row udf-list-continuation" style="{paragraph_style}">'
+            f'<span class="udf-list-marker" aria-hidden="true"></span>'
+            f'<span class="udf-list-content">{content_html}</span>'
+            f'</div>'
+        )
+
+    def _is_udf_inline_numbered_tab_row(self, paragraph: ET.Element, context: UDFRenderContext) -> bool:
+        """Detect plain paragraphs whose text starts with an inline numeric marker plus TAB."""
+        if paragraph.attrib.get("Numbered") == "true" or paragraph.attrib.get("Bulleted") == "true":
+            return False
+        row_text = self._extract_udf_structured_row_text(paragraph, context)
+        return bool(re.match(r"^\s*\d+\.\t+\S", row_text))
+
+    def _render_udf_inline_numbered_tab_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
+        """Render text-encoded numbered rows as normal body paragraphs with a compact marker gap."""
+        row_text = self._extract_udf_structured_row_text(paragraph, context)
+        match = re.match(r"^\s*(\d+\.)\t+(.+)$", row_text, re.DOTALL)
+        if not match:
+            return ""
+        marker, content_text = match.groups()
+        paragraph_style = self._build_udf_block_style(paragraph)
+        content_style = self._build_udf_text_style(paragraph)
+        inline_text = f"{marker} {content_text.lstrip()}"
+        return f'<div class="udf-paragraph" style="{paragraph_style}"><span style="{content_style}">{escape(inline_text)}</span></div>'
 
     def _build_udf_list_marker_style(self, paragraph: ET.Element) -> str:
         """Use the first visible run style for generated list markers."""
@@ -1014,11 +1174,20 @@ class DocumentSession:
             return "label_value"
         if self._is_udf_plain_tab_colon_row(row_text, paragraph):
             return "label_value"
+        if self._is_udf_plain_tab_label_row(row_text, paragraph):
+            return "plain_tab_label"
         if (
             context.plain_tab_continuation_indent_px > 0
             and self._is_udf_plain_tab_continuation_row(paragraph, row_text)
         ):
             return "tab_continuation"
+        if (
+            context.plain_tab_continuation_indent_px > 0
+            and self._is_udf_hanging_value_continuation_row(paragraph, row_text)
+        ):
+            return "hanging_value_continuation"
+        if self._is_udf_list_value_continuation_row(paragraph, context, row_text):
+            return "list_continuation"
         if self._safe_float(paragraph.attrib.get("Hanging")) <= 0:
             return "body"
         if self._udf_paragraph_has_leading_label(paragraph):
@@ -1029,6 +1198,7 @@ class DocumentSession:
         """Hanging + TabSet kullanan etiket/deÄŸer satÄ±rÄ±nÄ± sabit kolonla Ã§izer."""
         label_parts = []
         label_text_parts = []
+        label_width_parts = []
         value_parts = []
         in_value = False
         has_colon = False
@@ -1056,6 +1226,7 @@ class DocumentSession:
                 label_text_clean = label_text.strip()
                 if label_text_clean:
                     label_text_parts.append(label_text_clean)
+                    label_width_parts.append(label_text)
                     label_parts.append(
                         f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
                     )
@@ -1063,6 +1234,8 @@ class DocumentSession:
                 has_colon = True
                 # EÄŸer etiketin son parÃ§asÄ± altÄ± Ã§iziliyse iki noktayÄ± da altÄ± Ã§izili yap
                 value_text = after
+                if value_text.startswith((" ", "\t")):
+                    value_text = value_text.lstrip(" \t")
                 if value_text:
                     value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
                     value_parts.append(
@@ -1077,6 +1250,7 @@ class DocumentSession:
                 label_text_clean = label_text.strip()
                 if label_text_clean:
                     label_text_parts.append(label_text_clean)
+                    label_width_parts.append(label_text)
                     label_style = self._build_udf_text_style(child)
                     if child.attrib.get("underline") == "true":
                         label_has_underline = True
@@ -1098,6 +1272,7 @@ class DocumentSession:
             return ""
 
         label_text_joined = " ".join(label_text_parts)
+        label_width_text = "".join(label_width_parts)
         if self._is_udf_full_width_label_row(label_text_joined):
             return self._render_udf_full_width_label_row(
                 paragraph,
@@ -1109,12 +1284,12 @@ class DocumentSession:
 
         row_style = self._build_udf_label_value_row_style(
             paragraph,
-            label_text_joined,
+            label_width_text or label_text_joined,
             tab_count_before_colon,
         )
         label_width = self._udf_label_column_width_px(
             paragraph,
-            label_text_joined,
+            label_width_text or label_text_joined,
             tab_count_before_colon,
         )
         context.plain_tab_continuation_indent_px = label_width + 18.0
@@ -1173,6 +1348,120 @@ class DocumentSession:
             f'</div>'
         )
 
+    def _render_udf_plain_tab_label_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
+        """Render tab-separated label/value rows that do not use ':' as a separator."""
+        label_parts = []
+        label_text_parts = []
+        label_width_parts = []
+        value_parts = []
+        in_value = False
+        skipping_leading_value_gap = False
+        label_has_underline = False
+        tab_count_before_value = 0
+
+        for child in paragraph:
+            if child.tag not in ("content", "field", "space", "tab"):
+                rendered = self._render_udf_inline(child, context)
+                if rendered:
+                    (value_parts if in_value else label_parts).append(rendered)
+                continue
+
+            text = self._extract_udf_row_child_text(child, context)
+            if not in_value and "\t" in text:
+                before, after = re.split(r"\t+", text, maxsplit=1)
+                separator_match = re.search(r"\t+", text)
+                if separator_match:
+                    tab_count_before_value += len(separator_match.group(0))
+                label_style = self._build_udf_text_style(child)
+                if child.attrib.get("underline") == "true":
+                    label_has_underline = True
+                    label_style = self._strip_udf_underline_style(label_style)
+                label_text = self._expand_udf_tab_text(before)
+                label_text_clean = label_text.strip()
+                if label_text_clean:
+                    label_text_parts.append(label_text_clean)
+                    label_width_parts.append(label_text)
+                    label_parts.append(
+                        f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
+                    )
+                value_text = after.lstrip()
+                if value_text:
+                    value_style = self._build_udf_text_style(child)
+                    value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
+                    value_parts.append(
+                        self._render_udf_text_with_tabs(value_text, value_style, value_tabset)
+                    )
+                    skipping_leading_value_gap = False
+                else:
+                    skipping_leading_value_gap = True
+                in_value = True
+                continue
+
+            if not in_value:
+                label_text = self._expand_udf_tab_text(text)
+                label_text_clean = label_text.strip()
+                if label_text_clean:
+                    label_text_parts.append(label_text_clean)
+                    label_width_parts.append(label_text)
+                    label_style = self._build_udf_text_style(child)
+                    if child.attrib.get("underline") == "true":
+                        label_has_underline = True
+                        label_style = self._strip_udf_underline_style(label_style)
+                    label_parts.append(
+                        f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
+                    )
+                continue
+
+            value_text = text
+            if skipping_leading_value_gap:
+                value_text = re.sub(r"^[ \t]+", "", value_text)
+                if value_text == "":
+                    continue
+                skipping_leading_value_gap = False
+            if value_text:
+                value_style = self._build_udf_text_style(child)
+                value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
+                value_parts.append(
+                    self._render_udf_text_with_tabs(value_text, value_style, value_tabset)
+                )
+
+        if not label_parts and not value_parts:
+            return ""
+
+        label_text_joined = " ".join(label_text_parts)
+        label_width_text = "".join(label_width_parts)
+        row_style = self._build_udf_label_value_row_style(
+            paragraph,
+            label_width_text or label_text_joined,
+            tab_count_before_value,
+        )
+        label_width = self._udf_label_column_width_px(
+            paragraph,
+            label_width_text or label_text_joined,
+            tab_count_before_value,
+        )
+        context.plain_tab_continuation_indent_px = label_width + 18.0
+
+        label_style = self._build_udf_label_cell_style(paragraph)
+        colon_style = self._build_udf_colon_cell_style(paragraph)
+        value_style = self._build_udf_value_cell_style(paragraph)
+        label_html = "".join(label_parts)
+        if label_has_underline:
+            label_html = (
+                '<span style="display:inline-block;width:calc(100% + 18px);border-bottom:1px solid currentColor;'
+                'padding-bottom:1px;line-height:1.05;box-sizing:border-box;">'
+                f'{label_html}'
+                '</span>'
+            )
+
+        return (
+            f'<div class="udf-paragraph udf-label-row" style="{row_style}">'
+            f'<span class="udf-label-cell" style="{label_style}">{label_html}</span>'
+            f'<span class="udf-label-colon" style="{colon_style}"></span>'
+            f'<span class="udf-value-cell" style="{value_style}">{"".join(value_parts) if value_parts else "&nbsp;"}</span>'
+            f'</div>'
+        )
+
     def _expand_udf_tab_text(self, text: str) -> str:
         """Expand literal TAB chars to a stable visible width for UDF layout fidelity."""
         if not text:
@@ -1214,6 +1503,48 @@ class DocumentSession:
             "TALEP",
         }
         return normalized in full_width_labels
+
+    def _udf_common_legal_label_width_px(self, label_text: str) -> float:
+        """Keep common petition labels close to one shared ':' column across templates."""
+        normalized = self._normalize_udf_label_key(label_text)
+        if not normalized:
+            return 0.0
+        common_labels = {
+            "DAVACI",
+            "DAVACILAR",
+            "DAVALI",
+            "DAVALILAR",
+            "VEKILI",
+            "VEKILLERI",
+            "DAVACI VEKILI",
+            "DAVALI VEKILI",
+            "BASVURAN DAVACI",
+            "BASVURAN DAVALI",
+            "BASVURANDAVALI",
+            "KARSI TARAF DAVACILAR",
+            "KARSI TARAF",
+            "TEMYIZ EDEN DAVACILAR",
+            "KONU",
+            "ACIKLAMALAR",
+            "TALEP",
+            "ESAS NO",
+            "KARAR NO",
+            "BASKAN",
+            "UYE",
+            "KATIP",
+            "MAHKEMESI",
+            "KARAR TARIHI",
+            "NUMARASI",
+            "DAVANIN KONUSU",
+            "KARARIN YAZ TARIHI",
+            "KARARIN YAZ. TARIHI",
+            "INCELENEN KARARIN MAHKEMESI",
+            "INCELENEN KARARIN NUMARASI",
+            "INCELEME KONUSU",
+        }
+        if normalized not in common_labels:
+            return 0.0
+        return self._pt_to_px(155.0)
 
     def _normalize_udf_label_key(self, text: str) -> str:
         """Normalize Turkish legal labels for layout classification."""
@@ -1272,13 +1603,20 @@ class DocumentSession:
                 return continuation
 
         parts = []
+        skipping_leading_gap = True
         for child in paragraph:
             if child.tag not in ("content", "field", "space", "tab"):
                 rendered = self._render_udf_inline(child, context)
                 if rendered:
                     parts.append(rendered)
                 continue
-            text = self._expand_udf_tab_text(self._extract_udf_row_child_text(child, context))
+            text = self._extract_udf_row_child_text(child, context)
+            if skipping_leading_gap:
+                text = re.sub(r"^[ \t]+", "", text)
+                if text == "":
+                    continue
+                skipping_leading_gap = False
+            text = self._expand_udf_tab_text(text)
             if text:
                 parts.append(f'<span style="{self._build_udf_text_style(child)}">{escape(text)}</span>')
         if not parts:
@@ -1302,9 +1640,10 @@ class DocumentSession:
             else:
                 text = self._extract_udf_text_slice(context.cdata_text, child)
             if skipping_leading_gap:
-                # Drop only the first alignment tab; keep intentional spaces/tabs afterwards.
-                if text.startswith("\t"):
-                    text = text[1:]
+                # Continuation rows in many UDFs use a mix of tabs and spaces only to reach the
+                # shared value column. Once we already render inside that column, keep none of
+                # that prefix so every follow-up row starts at the same horizontal position.
+                text = re.sub(r"^[ \t]+", "", text)
                 if text == "":
                     continue
                 skipping_leading_gap = False
@@ -1317,6 +1656,14 @@ class DocumentSession:
             return ""
 
         row_style = self._build_udf_label_value_row_style(paragraph)
+        if context.plain_tab_continuation_indent_px > 12.0:
+            continuation_label_width = max(0.0, context.plain_tab_continuation_indent_px - 12.0)
+            row_style = re.sub(
+                r"grid-template-columns:[^;]+",
+                f"grid-template-columns:{continuation_label_width:.0f}px 12px minmax(0, 1fr)",
+                row_style,
+                count=1,
+            )
         label_style = self._build_udf_label_cell_style(paragraph)
         colon_style = self._build_udf_colon_cell_style(paragraph)
         value_style = self._build_udf_value_cell_style(paragraph)
@@ -1328,10 +1675,111 @@ class DocumentSession:
             f'</div>'
         )
 
+    def _render_udf_hanging_value_continuation_row(
+        self,
+        paragraph: ET.Element,
+        context: UDFRenderContext,
+    ) -> str:
+        """Render hanging continuation paragraphs inside the previous value column."""
+        value_parts = []
+        skipping_leading_gap = True
+        for child in paragraph:
+            if child.tag not in ("content", "field", "space", "tab"):
+                rendered = self._render_udf_inline(child, context)
+                if rendered:
+                    value_parts.append(rendered)
+                continue
+            text = self._extract_udf_row_child_text(child, context)
+            if skipping_leading_gap:
+                text = re.sub(r"^[ \t]+", "", text)
+                if text == "":
+                    continue
+                skipping_leading_gap = False
+            if text:
+                value_style = self._build_udf_text_style(child)
+                value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
+                value_parts.append(
+                    self._render_udf_text_with_tabs(text, value_style, value_tabset)
+                )
+
+        if not value_parts:
+            return ""
+
+        row_style = self._build_udf_label_value_row_style(paragraph)
+        if context.plain_tab_continuation_indent_px > 12.0:
+            continuation_label_width = max(0.0, context.plain_tab_continuation_indent_px - 12.0)
+            row_style = re.sub(
+                r"grid-template-columns:[^;]+",
+                f"grid-template-columns:{continuation_label_width:.0f}px 12px minmax(0, 1fr)",
+                row_style,
+                count=1,
+            )
+        label_style = self._build_udf_label_cell_style(paragraph)
+        colon_style = self._build_udf_colon_cell_style(paragraph)
+        value_style = self._build_udf_value_cell_style(paragraph)
+        return (
+            f'<div class="udf-paragraph udf-label-row udf-label-continuation" style="{row_style}">'
+            f'<span class="udf-label-cell" style="{label_style}"></span>'
+            f'<span class="udf-label-colon" style="{colon_style}"></span>'
+            f'<span class="udf-value-cell" style="{value_style}">{"".join(value_parts)}</span>'
+            f'</div>'
+        )
+
+    def _is_udf_list_value_continuation_row(
+        self,
+        paragraph: ET.Element,
+        context: UDFRenderContext,
+        row_text: str,
+    ) -> bool:
+        """Detect body paragraphs that continue the text column of the preceding list item."""
+        if context.list_continuation_left_indent <= 0 or not row_text.strip():
+            return False
+        if paragraph.attrib.get("Numbered") == "true" or paragraph.attrib.get("Bulleted") == "true":
+            return False
+        if ":" in row_text or "\t" in row_text:
+            return False
+        if self._safe_float(paragraph.attrib.get("Hanging")) > 0:
+            return False
+        left_indent = self._safe_float(paragraph.attrib.get("LeftIndent"))
+        return abs(left_indent - context.list_continuation_left_indent) <= 1.0
+
+    def _render_udf_list_value_continuation(
+        self,
+        paragraph: ET.Element,
+        context: UDFRenderContext,
+    ) -> str:
+        """Render a non-numbered paragraph under the previous list item's text column."""
+        paragraph_style = self._build_udf_block_style(paragraph)
+        parts = []
+        last_inline_idx = -1
+        for idx, child in enumerate(paragraph):
+            if child.tag in ("content", "space", "field", "tab"):
+                last_inline_idx = idx
+
+        for idx, child in enumerate(paragraph):
+            rendered = self._render_udf_inline(
+                child,
+                context,
+                trim_trailing_newline=(idx == last_inline_idx),
+            )
+            if rendered:
+                parts.append(rendered)
+
+        content_html = "".join(parts) if parts else "<br>"
+        return (
+            f'<div class="udf-paragraph udf-list-row udf-list-continuation" style="{paragraph_style}">'
+            f'<span class="udf-list-marker" aria-hidden="true"></span>'
+            f'<span class="udf-list-content">{content_html}</span>'
+            f'</div>'
+        )
+
     def _is_udf_structured_colon_row(self, paragraph: ET.Element) -> bool:
         """Belge metadata satÄ±rlarÄ±nda ':' karakterini kolon ayÄ±rÄ±cÄ± olarak yorumlar."""
         if self._safe_float(paragraph.attrib.get("Hanging")) > 0:
-            return True
+            # Not every hanging paragraph is a label/value row. Continuation rows in petitions
+            # often contain literal ':' inside values such as "TC:123..." and must stay in the
+            # previous value column instead of being split again at that colon.
+            return self._udf_paragraph_has_leading_label(paragraph)
         for child in paragraph:
             if child.attrib.get("header") == "true":
                 return True
@@ -1373,13 +1821,36 @@ class DocumentSession:
             return False
         if self._is_udf_plain_tab_continuation_text(row_text):
             return False
-        before, after = row_text.split(":", 1)
-        label = before.replace("\t", " ").strip()
-        if not label or not after.strip():
+        match = re.match(r"^(?P<label>[^\t:\n]+?)\t+\s*:\s*(?P<value>\S.*)$", row_text, re.DOTALL)
+        if not match:
+            return False
+        label = match.group("label").replace("\t", " ").strip()
+        if len(label) > 36:
+            return False
+        return any(child.tag == "tab" for child in paragraph) or row_text.count("\t") > 0
+
+    def _is_udf_plain_tab_label_row(self, row_text: str, paragraph: ET.Element) -> bool:
+        """Detect label/value rows separated only by literal tabs."""
+        if "\t" not in row_text:
+            return False
+        if self._is_udf_plain_tab_continuation_text(row_text):
+            return False
+        if re.match(r"^[^\t:\n]+?\t+\s*:\s*\S", row_text, re.DOTALL):
+            return False
+        match = re.match(r"^(?P<label>[^\t\n]+?)\t+(?P<value>[^\n]*?)\s*$", row_text, re.DOTALL)
+        if not match:
+            return False
+        label = match.group("label").strip()
+        value = match.group("value").strip()
+        if not label:
             return False
         if len(label) > 36:
             return False
-        return any(child.tag == "tab" for child in paragraph) or before.count("\t") > 0
+        return (
+            any(child.tag == "tab" for child in paragraph)
+            or row_text.count("\t") > 0
+            or value == ""
+        )
 
     def _is_udf_plain_tab_continuation_row(self, paragraph: ET.Element, row_text: str) -> bool:
         """Detect a tab-prefixed continuation of a previous plain label row."""
@@ -1389,12 +1860,24 @@ class DocumentSession:
             return False
         return True
 
+    def _is_udf_hanging_value_continuation_row(self, paragraph: ET.Element, row_text: str) -> bool:
+        """Detect hanging paragraphs that should continue the previous value column."""
+        if not row_text.strip():
+            return False
+        if self._safe_float(paragraph.attrib.get("Hanging")) <= 0:
+            return False
+        if self._udf_paragraph_has_leading_label(paragraph):
+            return False
+        return True
+
     def _is_udf_tabular_continuation_row(self, paragraph: ET.Element) -> bool:
         """Continuation rows in repeating label groups keep the parent tab columns."""
         return (
-            paragraph.attrib.get("RepeatingLabel") == "true"
-            and self._safe_float(paragraph.attrib.get("Hanging")) > 0
-            and self._first_udf_tab_stop(paragraph.attrib.get("TabSet")) > 0
+            (
+                self._first_udf_tab_stop(paragraph.attrib.get("TabSet")) > 0
+                or self._safe_float(paragraph.attrib.get("Hanging")) <= 0
+            )
+            and not self._udf_paragraph_has_leading_label(paragraph)
         )
 
     def _is_udf_plain_tab_continuation_text(self, row_text: str) -> bool:
@@ -1425,10 +1908,22 @@ class DocumentSession:
 
     def _render_udf_table(self, table: ET.Element, context: UDFRenderContext) -> str:
         """Tablo dÃ¼ÄŸÃ¼mÃ¼nÃ¼ HTML'e Ã§evirir."""
+        if self._is_udf_form_like_table(table):
+            rendered_form = self._render_udf_form_like_table(table, context)
+            if rendered_form:
+                return rendered_form
         colgroup = ""
         table_style = self._build_udf_table_style(table)
         table_border_none = table.attrib.get("border") == "borderNone"
         column_spans = self._parse_udf_numeric_list(table.attrib.get("columnSpans", ""))
+        column_count = max(
+            1,
+            int(
+                self._safe_float(
+                    table.attrib.get("columnCount", str(len(column_spans) or 1))
+                )
+            ),
+        )
         if column_spans:
             total = sum(column_spans)
             if self._udf_should_use_absolute_table_width(column_spans):
@@ -1454,14 +1949,28 @@ class DocumentSession:
             row_style = self._build_udf_row_style(row, row_spans, row_index)
             row_name = escape((row.attrib.get("rowName") or "").strip())
             row_type = escape((row.attrib.get("rowType") or "").strip())
+            row_cells = list(row.findall("./cell"))
+            explicit_colspans = [
+                max(1, int(self._safe_float(cell.attrib.get("colspan", "1"))))
+                for cell in row_cells
+            ]
+            consumed_columns = sum(explicit_colspans)
+            missing_columns = max(0, column_count - consumed_columns)
+            last_implicit_index = -1
+            if missing_columns > 0:
+                for cell_index, cell in enumerate(row_cells):
+                    if "colspan" not in cell.attrib:
+                        last_implicit_index = cell_index
             cells_html = []
-            for cell in row.findall("./cell"):
+            for cell_index, cell in enumerate(row_cells):
                 cell_parts = []
                 for child in cell:
                     rendered = self._render_udf_element(child, context)
                     if rendered:
                         cell_parts.append(rendered)
-                colspan = max(1, int(self._safe_float(cell.attrib.get("colspan", "1"))))
+                colspan = explicit_colspans[cell_index]
+                if cell_index == last_implicit_index:
+                    colspan += missing_columns
                 rowspan_attr = cell.attrib.get("rowspan")
                 rowspan = max(1, int(self._safe_float(rowspan_attr))) if rowspan_attr else 1
                 span_attrs = []
@@ -1481,6 +1990,90 @@ class DocumentSession:
             f'<table class="udf-table" style="{table_style}" data-table-name="{table_name}">'
             f"{colgroup}<tbody>{''.join(rows_html)}</tbody></table>"
         )
+
+    def _is_udf_form_like_table(self, table: ET.Element) -> bool:
+        """Detect logical form tables that should render as flat label/value rows."""
+        column_count = int(self._safe_float(table.attrib.get("columnCount", "0")))
+        column_spans = self._parse_udf_numeric_list(table.attrib.get("columnSpans", ""))
+        if column_count != 3 or len(column_spans) < 3:
+            return False
+        if max(0.0, column_spans[1]) > 18.0:
+            return False
+        rows = table.findall("./row")
+        if len(rows) < 3:
+            return False
+        structured_rows = 0
+        merged_rows = 0
+        for row in rows[: min(12, len(rows))]:
+            cells = row.findall("./cell")
+            if len(cells) >= 3:
+                structured_rows += 1
+            elif len(cells) == 1:
+                merged_rows += 1
+        return structured_rows >= 2 and merged_rows >= 1
+
+    def _render_udf_form_like_table(self, table: ET.Element, context: UDFRenderContext) -> str:
+        """Render 3-column UDF form tables without visible grid borders."""
+        column_spans = self._parse_udf_numeric_list(table.attrib.get("columnSpans", ""))
+        label_width = self._pt_to_px(max(0.0, column_spans[0])) if column_spans else self._pt_to_px(103.0)
+        colon_width = self._pt_to_px(max(0.0, column_spans[1])) if len(column_spans) > 1 else 12.0
+        rows_html = []
+        for row in table.findall("./row"):
+            row_style = self._build_udf_row_style(row)
+            cells = list(row.findall("./cell"))
+            if len(cells) == 1:
+                merged_parts = []
+                for child in cells[0]:
+                    rendered = self._render_udf_element(child, context)
+                    if rendered:
+                        merged_parts.append(rendered)
+                merged_html = "".join(merged_parts).strip()
+                if merged_html:
+                    merged_style = "white-space:normal"
+                    if row_style:
+                        merged_style = f"{merged_style};{row_style}"
+                    rows_html.append(
+                        f'<div class="udf-form-row udf-form-row-merged" style="{merged_style}">{merged_html}</div>'
+                    )
+                else:
+                    spacer_style = row_style or "height:12px"
+                    rows_html.append(f'<div class="udf-form-row udf-form-row-spacer" style="{spacer_style}"></div>')
+                continue
+
+            if len(cells) < 3:
+                continue
+
+            cell_html = []
+            for cell in cells[:3]:
+                parts = []
+                for child in cell:
+                    rendered = self._render_udf_element(child, context)
+                    if rendered:
+                        parts.append(rendered)
+                cell_html.append("".join(parts).strip())
+
+            if not any(cell_html):
+                spacer_style = row_style or "height:12px"
+                rows_html.append(f'<div class="udf-form-row udf-form-row-spacer" style="{spacer_style}"></div>')
+                continue
+
+            flat_row_style = (
+                f"display:grid;grid-template-columns:{label_width:.0f}px {max(12.0, colon_width):.0f}px minmax(0, 1fr);"
+                "column-gap:6px;align-items:start;white-space:normal"
+            )
+            if row_style:
+                flat_row_style = f"{flat_row_style};{row_style}"
+            rows_html.append(
+                f'<div class="udf-form-row" style="{flat_row_style}">'
+                f'<div class="udf-form-label">{cell_html[0] or "&nbsp;"}</div>'
+                f'<div class="udf-form-colon">{cell_html[1] or "&nbsp;"}</div>'
+                f'<div class="udf-form-value">{cell_html[2] or "&nbsp;"}</div>'
+                f'</div>'
+            )
+
+        if not rows_html:
+            return ""
+        return f'<div class="udf-form-table">{"".join(rows_html)}</div>'
 
     def _estimate_udf_page_content_height(
         self,
@@ -1610,9 +2203,6 @@ class DocumentSession:
         """Uzun, tek metinli UDF paragrafÄ±nÄ± sayfa sÄ±nÄ±rÄ±nda iki parÃ§aya bÃ¶ler."""
         if element.tag != "paragraph":
             return None
-        if element.attrib.get("Numbered") == "true" or element.attrib.get("Bulleted") == "true":
-            return None
-
         text_children = [
             child for child in element
             if child.tag in ("content", "space") and self._safe_float(child.attrib.get("length")) > 0
@@ -1627,22 +2217,22 @@ class DocumentSession:
         line_height = self._estimate_udf_line_height_px(element)
         split_height = max(0.0, available_height - self._udf_split_bottom_reserve_px(element, line_height))
         max_lines = int(max(0.0, split_height - 6.0) // max(1.0, line_height))
-        if max_lines < 2:
+        if max_lines < 1:
             return None
 
         full_text = "".join(
             self._extract_udf_text_slice(context.cdata_text, child)
             for child in text_children
         )
-        if len(full_text) < 180:
+        if len(full_text) < 60:
             return None
 
         max_chars = max_lines * self._estimate_udf_chars_per_line(element)
-        if max_chars >= len(full_text) - 30:
+        if max_chars >= len(full_text) - 6:
             return None
 
         split_at = self._find_udf_text_split(full_text, max_chars)
-        if split_at < 80 or split_at >= len(full_text) - 30:
+        if split_at < 16 or split_at >= len(full_text) - 6:
             return None
 
         first = self._clone_udf_paragraph_with_text_span(element, text_children, 0, split_at)
@@ -1652,7 +2242,27 @@ class DocumentSession:
             split_at,
             len(full_text) - split_at,
         )
+        # Preserve paragraph spacing only at the true start/end of the paragraph.
+        # Otherwise a split paragraph creates duplicated vertical whitespace across pages.
+        first.attrib["SpaceBelow"] = "0.0"
+        remainder.attrib["SpaceAbove"] = "0.0"
         remainder.attrib["FirstLineIndent"] = "0.0"
+        if element.attrib.get("Numbered") == "true" or element.attrib.get("Bulleted") == "true":
+            remainder.attrib["SplitListContinuation"] = "true"
+            for attr in (
+                "Numbered",
+                "Bulleted",
+                "BulletType",
+                "ListId",
+                "ListLevel",
+                "NumberType",
+                "SecListTypeLevel1",
+                "SecListTypeLevel2",
+                "SecListTypeLevel3",
+                "SecListTypeLevel4",
+                "SecListTypeLevel5",
+            ):
+                remainder.attrib.pop(attr, None)
         return first, remainder
 
     def _clone_udf_paragraph_with_text_span(
@@ -1717,11 +2327,11 @@ class DocumentSession:
 
     def _udf_split_bottom_reserve_px(self, paragraph: ET.Element, line_height: float) -> float:
         """Avoid optimistic page splits when UDF has no explicit page-break marker."""
-        reserve_lines = 1.0
+        reserve_lines = 0.2
         if paragraph.attrib.get("Alignment") == "3":
-            reserve_lines += 1.0
+            reserve_lines += 0.2
         if self._safe_float(paragraph.attrib.get("FirstLineIndent")) > 0:
-            reserve_lines += 0.5
+            reserve_lines += 0.1
         return max(0.0, line_height * reserve_lines)
 
     def _estimate_udf_line_height_px(self, paragraph: ET.Element) -> float:
@@ -1737,7 +2347,7 @@ class DocumentSession:
         indent_penalty = (left_indent + right_indent + max(0.0, hanging - 180.0)) / 3.0
         font_size = max(6.0, self._estimate_udf_paragraph_font_size(paragraph))
         font_scale = 12.0 / font_size
-        base_chars = 84.0 * font_scale
+        base_chars = 92.0 * font_scale
         return max(28, int(base_chars - indent_penalty))
 
     def _estimate_udf_paragraph_font_size(self, paragraph: ET.Element) -> float:
@@ -1976,8 +2586,12 @@ class DocumentSession:
             if self._is_udf_repeating_continuation_row(element):
                 continuation_px = max(0.0, hanging_indent_px - self._pt_to_px(22.0))
             styles.append(f"padding-left:{left_indent_px + continuation_px:.0f}px")
-            if first_indent_px != 0:
-                styles.append(f"text-indent:{first_indent_px:.0f}px")
+            # For hanging-indent continuation paragraphs, first-line indent is relative to the
+            # hanging column, not an extra offset on top of it. Applying both values directly
+            # doubles the indent on follow-up rows such as party lists in petition UDFs.
+            text_indent_px = first_indent_px - hanging_indent_px
+            if text_indent_px != 0:
+                styles.append(f"text-indent:{text_indent_px:.0f}px")
         else:
             if left_indent_px > 0:
                 styles.append(f"padding-left:{left_indent_px:.0f}px")
@@ -2118,15 +2732,45 @@ class DocumentSession:
     ) -> float:
         """UDF Hanging + ilk TabSet duraÄŸÄ±ndan etiket kolon geniÅŸliÄŸini tahmin eder."""
         hanging_px = self._pt_to_px(self._safe_float(element.attrib.get("Hanging")))
+        has_tabset = bool((element.attrib.get("TabSet") or "").strip())
         tab_px = self._pt_to_px(self._udf_label_tab_stop_width_pt(element.attrib.get("TabSet")))
-        if tab_count > 1 and tab_px > 0:
+        common_label_px = self._udf_common_legal_label_width_px(label_text)
+        if tab_count > 1 and tab_px > 0 and has_tabset:
             tab_px += min(tab_count - 1, 3) * self._pt_to_px(18.0)
         label_px = self._pt_to_px(142.0) if self._is_udf_structured_colon_row(element) else 0.0
+        if common_label_px > 0:
+            label_px = max(label_px, common_label_px)
+            if hanging_px > 0:
+                hanging_px = max(hanging_px, common_label_px)
+            if tab_px > 0:
+                tab_px = max(tab_px, common_label_px)
         if tab_count > 0:
             # TabSet kullanan satirlarda kolon tabanini gereksiz sisirmeyelim.
             label_px = max(label_px, self._pt_to_px(103.0))
         if label_text:
-            label_px = max(label_px, len(label_text) * 10.0 + self._pt_to_px(18.0))
+            visible_label = label_text.rstrip(" ")
+            trailing_spaces = max(0, len(label_text) - len(visible_label))
+            trailing_space_weight = 4.0 if has_tabset else 0.0
+            inferred_label_px = (
+                len(visible_label) * 10.0
+                + trailing_spaces * trailing_space_weight
+                + self._pt_to_px(18.0)
+            )
+            if has_tabset and tab_px > 0:
+                inferred_label_px = min(inferred_label_px, tab_px)
+            elif tab_count > 0:
+                # Some UDF templates do not emit TabSet metadata at all and instead use
+                # one or more literal TABs to land on a shared visual ":" column.
+                # Model those TABs as coarse fixed stops so long labels with one TAB and
+                # short labels with two TABs can still converge to the same column.
+                fallback_tab_stop_px = self._pt_to_px(72.0)
+                if fallback_tab_stop_px > 0:
+                    base_width_px = max(inferred_label_px - self._pt_to_px(18.0), 1.0)
+                    inferred_label_px = (
+                        math.ceil(base_width_px / fallback_tab_stop_px) * fallback_tab_stop_px
+                        + max(tab_count - 1, 0) * fallback_tab_stop_px
+                    )
+            label_px = max(label_px, inferred_label_px)
         if hanging_px > 0 and tab_px > 0:
             return max(hanging_px, tab_px, label_px)
         if hanging_px > 0:
@@ -3186,6 +3830,8 @@ class DocumentSession:
         """Resolve page number alignment from spec/paragraph alignment when available."""
         spec = (section.attrib.get("pageNumber-spec") or "").strip().upper()
         if spec:
+            if spec.endswith("_2088"):
+                return "1"
             if spec.endswith("_2120"):
                 return "2"
             if re.search(r"_\d{1,2}$", spec):

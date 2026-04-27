@@ -123,7 +123,7 @@ class EYPHandler:
                 
                 # Dosya bilgisi
                 size = os.path.getsize(full_path) if os.path.exists(full_path) else 0
-                category = get_mime_category(file_name)
+                category = get_mime_category(full_path)
                 
                 attachment = EYPAttachment(
                     name=file_name,

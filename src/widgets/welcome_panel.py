@@ -65,7 +65,7 @@ class WelcomePanel(QWidget):
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         
         # ── Desteklenen formatlar ──
-        formats_label = QLabel("Desteklenen: .eyp, .zip, .udf")
+        formats_label = QLabel("Desteklenen: .eyp, .zip, .udf, .udf.zip")
         formats_label.setObjectName("welcomeFormats")
         formats_label.setFont(QFont("Segoe UI", 9))
         formats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)

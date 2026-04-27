@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
 from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer
-from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QPageLayout, QPageSize
+from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QPageLayout, QPageSize, QGuiApplication
 from PySide6.QtPrintSupport import QPrinter
 
 from ..core.document_session import DocumentSession
@@ -174,6 +174,10 @@ class DocumentTab(QWidget):
         # ── Üst: Kaynak bilgi satırı (Kaldırıldı) ──
         
         # ── İçerik alanı ──
+        if self.session.is_udf:
+            udf_bar = self._create_udf_debug_bar()
+            layout.addWidget(udf_bar)
+
         if self.session.is_visual:
             # Görsel / PDF Görüntüleyici
             self.pdf_view = PDFGraphicsView()
@@ -224,6 +228,32 @@ class DocumentTab(QWidget):
         else:
             # Desteklenmeyen format
             self._show_unsupported(layout)
+
+    def _create_udf_debug_bar(self) -> QWidget:
+        """Temporary helper actions for comparing the rendered view with the source UDF."""
+        bar = QWidget()
+        bar.setObjectName("udfDebugBar")
+        bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(8)
+
+        info = QLabel(self.session.file_name)
+        info.setObjectName("udfDebugLabel")
+        info.setToolTip(self.session.file_path)
+        layout.addWidget(info)
+
+        copy_btn = QPushButton("YOLU KOPYALA")
+        copy_btn.setObjectName("udfDebugButton")
+        copy_btn.clicked.connect(self._copy_source_path)
+        layout.addWidget(copy_btn)
+
+        open_btn = QPushButton("ORIJINAL UDF AC")
+        open_btn.setObjectName("udfDebugButton")
+        open_btn.clicked.connect(self._open_external)
+        layout.addWidget(open_btn)
+
+        return bar
     
     def _load_content(self):
         """İçeriği yükler."""
@@ -559,6 +589,12 @@ class DocumentTab(QWidget):
             os.startfile(self.session.file_path)
         except Exception as e:
             print(f"[ViewerPanel] Harici açma hatası: {e}")
+
+    def _copy_source_path(self):
+        """Aktif dosyanın tam yolunu panoya kopyalar."""
+        clipboard = QGuiApplication.clipboard()
+        if clipboard:
+            clipboard.setText(self.session.file_path)
     
     def set_zoom(self, percent: int):
         """Zoom seviyesini ayarlar."""
