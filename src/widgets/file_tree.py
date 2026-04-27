@@ -10,11 +10,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QFrame, QSizePolicy, QPushButton
 )
 from PySide6.QtCore import Signal, Qt, QSize
-from PySide6.QtGui import QFont, QColor, QIcon
+from PySide6.QtGui import QFont, QColor, QIcon, QPixmap
 
 from ..core.models import EYPPackage, EYPAttachment
 from ..utils.lucide_icons import get_icon, get_pixmap
 from ..utils.file_utils import format_file_size
+from ..utils.paths import assets_dir
 
 
 # Dosya kategorisi → (ikon adı, renk, etiket)
@@ -53,8 +54,8 @@ class FileTree(QWidget):
         self.header_label.setObjectName("fileTreeHeader")
         font = QFont("Segoe UI", 9, QFont.Weight.Bold)
         self.header_label.setFont(font)
-        self.header_label.setFixedHeight(28)
-        self.header_label.setContentsMargins(12, 6, 12, 4)
+        self.header_label.setFixedHeight(30)
+        self.header_label.setContentsMargins(12, 8, 12, 4)
         layout.addWidget(self.header_label)
 
         self.details_button = QPushButton()
@@ -82,7 +83,7 @@ class FileTree(QWidget):
         # Dosya listesi
         self.file_list = QListWidget()
         self.file_list.setObjectName("fileListWidget")
-        self.file_list.setSpacing(2)
+        self.file_list.setSpacing(3)
         self.file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.file_list.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.file_list)
@@ -121,6 +122,13 @@ class FileTree(QWidget):
             
         # Başlık güncelle
         self.header_label.setText(f"EKLER ({len(all_items)} Adet)")
+        
+        # Sadece UDF dosyalarında "EKLER (n ADET)" yazısını gizle (Tasarım bozulmaması için sadece yazı kalkar)
+        if package.package_type == "udf":
+            self.header_label.setVisible(False)
+        else:
+            self.header_label.setVisible(True)
+            
         self._update_signature_package_toggle()
 
     def _toggle_signature_package_files(self):
@@ -227,6 +235,7 @@ class FileTree(QWidget):
         self._hidden_signature_package_count = 0
         self.details_button.setVisible(False)
         self.header_label.setText("EKLER")
+        self.header_label.setVisible(True)
 
 
 class FileItemWidget(QWidget):
@@ -236,23 +245,46 @@ class FileItemWidget(QWidget):
                  color: str, type_label: str, is_main: bool = False,
                  parent=None):
         super().__init__(parent)
-        self.setFixedHeight(48)
+        self.setFixedHeight(50)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(8)
+        # Ana dikey yerleşim (İçerik + Alt Çizgi)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
         
-        # ── Sol renk çizgisi ──
-        color_bar = QFrame()
-        color_bar.setFixedSize(3, 36)
-        color_bar.setStyleSheet(f"background-color: {color}; border-radius: 1px;")
-        layout.addWidget(color_bar)
+        # ── İçerik Satırı ──
+        content_widget = QWidget()
+        layout = QHBoxLayout(content_widget)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(10)
         
         # ── İkon ──
         icon_label = QLabel()
-        icon_label.setPixmap(get_pixmap(icon_name, color, 22))
-        icon_label.setFixedSize(24, 24)
+        icon_label.setFixedSize(32, 32)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        # Özel logo kontrolü (PDF ve UDF için)
+        asset_found = False
+        try:
+            if attachment.category == 'pdf':
+                pdf_path = str(assets_dir() / "PDF_file_icon.svg.png")
+                pix = QPixmap(pdf_path)
+                if not pix.isNull():
+                    icon_label.setPixmap(pix.scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                    asset_found = True
+            elif attachment.category == 'udf':
+                udf_path = str(assets_dir() / "UDF_file_icon.png")
+                pix = QPixmap(udf_path)
+                if not pix.isNull():
+                    icon_label.setPixmap(pix.scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                    asset_found = True
+        except Exception:
+            asset_found = False
+            
+        if not asset_found:
+            icon_label.setPixmap(get_pixmap(icon_name, color, 24))
+            
         layout.addWidget(icon_label)
         
         # ── Metin alanı ──
@@ -261,16 +293,16 @@ class FileItemWidget(QWidget):
         text_layout.setSpacing(1)
         
         # Dosya adı
-        name_text = f"[{type_label}] "
-        if is_main:
+        name_text = ""
+        if is_main and attachment.category != "udf":
             name_text += "Üst Yazı"
         else:
-            # Ek numarası (Ek-1, Ek-2, ...)
+            # Ek numarası veya orijinal isim
             name_text += attachment.name
         
         name_label = QLabel(name_text)
         name_label.setObjectName("fileItemName")
-        name_font = QFont("Segoe UI", 10, QFont.Weight.DemiBold if is_main else QFont.Weight.Normal)
+        name_font = QFont("Segoe UI", 9, QFont.Weight.DemiBold if is_main else QFont.Weight.Normal)
         name_label.setFont(name_font)
         name_label.setWordWrap(False)
         text_layout.addWidget(name_label)
@@ -297,6 +329,16 @@ class FileItemWidget(QWidget):
             badge.setStyleSheet(f"color: #DC2626; font-weight: bold; font-size: 14px;")
             badge.setToolTip("Hash uyuşmazlığı")
             layout.addWidget(badge)
+            
+        main_layout.addWidget(content_widget)
+        
+        # ── Alt Çizgi ──
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setFrameShadow(QFrame.Shadow.Plain)
+        divider.setStyleSheet("color: #F1F5F9;") # Çok açık gri çizgi
+        divider.setFixedHeight(1)
+        main_layout.addWidget(divider)
         
         # Ana belge arka plan vurgusu
         if is_main:
@@ -305,4 +347,4 @@ class FileItemWidget(QWidget):
             self.setObjectName("fileItem")
     
     def sizeHint(self):
-        return QSize(300, 48)
+        return QSize(300, 50)

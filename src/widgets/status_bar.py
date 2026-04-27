@@ -37,6 +37,7 @@ class StatusBar(QWidget):
         # ═══ SOL: İmza Durumu ═══
         self.status_icon = QLabel()
         self.status_icon.setFixedSize(16, 16)
+        self.status_icon.setVisible(False) # Simgeli durum istenmiyor
         layout.addWidget(self.status_icon)
         
         self.status_text = QLabel("Sistem Hazır")

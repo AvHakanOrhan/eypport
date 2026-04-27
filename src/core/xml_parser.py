@@ -85,11 +85,20 @@ class EYPXmlParser:
         if found_nihai and os.path.exists(found_nihai):
             self._parse_nihai_ustveri(found_nihai, metadata)
         
-        # 3. Ek Detaylarını Bul (dosyaBilgileriV1.xml)
+        # 3. Ek Detaylarını Bul (dosyaBilgileriV1.xml veya benzeri)
         ek_detay_path = self._find_file_case_insensitive(extract_path, [
             os.path.join("Ekler", "dosyaBilgileriV1.xml"),
             "dosyaBilgileriV1.xml"
         ])
+        # Bulunamazsa pakette herhangi bir "dosyabilgileri" içeren xml'i ara
+        if not ek_detay_path:
+            for rd, _, fls in os.walk(extract_path):
+                for f in fls:
+                    if f.lower().endswith(".xml") and "dosyabilgileri" in f.lower():
+                        ek_detay_path = os.path.join(rd, f)
+                        break
+                if ek_detay_path:
+                    break
         
         if ek_detay_path:
             self._parse_dosya_bilgileri(ek_detay_path, metadata)
@@ -97,21 +106,52 @@ class EYPXmlParser:
         return metadata
 
     def _parse_dosya_bilgileri(self, xml_path: str, metadata: EYPMetadata):
-        """dosyaBilgileriV1.xml dosyasını (ek detayları) parse eder."""
+        """dosyaBilgileriV1.xml (veya benzeri) dosyasını parse eder.
+        
+        <dava> köklü UYAP formatını da destekler:
+          - birim/adi       → mahkeme adı
+          - dosyabilgileri/dosyano, dosyatur
+          - taraflar/taraf  → ad + rol listesi
+        """
         try:
             tree = ET.parse(xml_path)
             root = tree.getroot()
             
-            # Bu XML genellikle eklerin teknik isimlerini ve açıklamalarını içerir.
-            # Şimdilik ana metadata'yı etkilemiyorsa bile gelecekte kullanılabilir.
-            # Bazı durumlarda BelgeNo veya Konu burada da olabilir.
-            if not metadata.document_no:
-                metadata.document_no = self._find_text(root, "BelgeNo") or ""
-            if not metadata.subject:
-                metadata.subject = self._clean_subject(self._find_text(root, "Konu") or "")
+            root_local = root.tag.split('}')[-1] if '}' in root.tag else root.tag
+            
+            if root_local.lower() == "dava":
+                # ── UYAP Dosya Bilgileri Formatı (<dava> köklü) ──
+                birim_adi = self._find_text(root, "birim/adi")
+                if birim_adi:
+                    metadata.dava_mahkeme = birim_adi
+                
+                dosya_no = self._find_text(root, "dosyabilgileri/dosyano")
+                if dosya_no:
+                    metadata.dava_dosya_no = dosya_no
+                
+                dosya_tur = self._find_text(root, "dosyabilgileri/dosyatur")
+                if dosya_tur:
+                    metadata.dava_turu = dosya_tur
+                
+                taraflar = []
+                for taraf in root.findall(".//taraf"):
+                    ad_elem  = taraf.find("tarafadi")
+                    rol_elem = taraf.find("tarafrolu")
+                    ad  = ad_elem.text.strip()  if ad_elem  is not None and ad_elem.text  else ""
+                    rol = rol_elem.text.strip() if rol_elem is not None and rol_elem.text else ""
+                    if ad:
+                        taraflar.append((ad, rol))
+                metadata.dava_taraflar = taraflar
+            else:
+                # ── Standart dosyaBilgileriV1.xml formatı ──
+                if not metadata.document_no:
+                    metadata.document_no = self._find_text(root, "BelgeNo") or ""
+                if not metadata.subject:
+                    metadata.subject = self._clean_subject(self._find_text(root, "Konu") or "")
                 
         except Exception as e:
-            print(f"[XMLParser] dosyaBilgileriV1.xml okuma hatasi: {e}")
+            print(f"[XMLParser] dosyaBilgileri okuma hatasi: {e}")
+
 
     def _find_file_case_insensitive(self, base_path: str, candidates: list[str]) -> Optional[str]:
         """Dizinde büyük/küçük harf duyarsız dosya arar."""

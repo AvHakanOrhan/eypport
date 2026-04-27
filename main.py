@@ -34,10 +34,24 @@ def main():
     app.setApplicationVersion("1.0.0")
     app.setOrganizationName("EypPort")
     
-    # ── Varsayılan font (Global) ──
-    from PySide6.QtGui import QFont
+    # ── WebEngine Ön-Yükleme (UDF açılış hızını artırmak için) ──
+    try:
+        from PySide6.QtWebEngineCore import QWebEngineProfile
+        # QApplication oluştuktan sonra profil çağırmak motoru arka planda güvenle uyandırır
+        _ = QWebEngineProfile.defaultProfile()
+    except Exception:
+        pass
+    
+    # ── Varsayılan font ve ikon (Global) ──
+    from PySide6.QtGui import QFont, QIcon
+    from src.utils.paths import assets_dir
+    
     default_font = QFont("Segoe UI", 10)
     app.setFont(default_font)
+    
+    icon_path = str(assets_dir() / "app_icon.png")
+    if os.path.exists(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
     
     # ── Loglama başlat ──
     from src.utils.file_utils import setup_logging, is_udf_like_zip

@@ -51,6 +51,12 @@ class EYPMetadata:
     
     # Ek Bilgiler
     kep_address: str = ""                    # KEP adresi
+    
+    # Dava Bilgileri (dava.xml'den - UYAP paketleri)
+    dava_dosya_no: str = ""                  # Dosya No (ör: 2026/503)
+    dava_mahkeme: str = ""                   # Mahkeme adı
+    dava_turu: str = ""                      # Dosya türü
+    dava_taraflar: list = field(default_factory=list)  # [(ad, rol), ...]
 
 
 @dataclass

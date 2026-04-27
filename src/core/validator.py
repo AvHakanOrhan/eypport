@@ -30,7 +30,7 @@ class EYPValidator:
         ozet_path = self._find_paket_ozeti(package.extract_path)
         
         if not ozet_path:
-            package.signature_status = "paketozeti.xml bulunamadı"
+            package.signature_status = ""
             package.is_valid = False
             return False
         
@@ -42,7 +42,7 @@ class EYPValidator:
             dosya_list = self._find_dosya_elements(root)
             
             if not dosya_list:
-                package.signature_status = "Özet bilgisi bulunamadı"
+                package.signature_status = ""
                 package.is_valid = False
                 return False
             

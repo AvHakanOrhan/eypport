@@ -65,8 +65,8 @@ def resources_dir() -> Path:
 
 
 def assets_dir() -> Path:
-    """Uygulama görselleri dizini (src/assets/)."""
-    return bundle_root() / 'src' / 'assets'
+    """Uygulama gÃ¶rselleri dizini (assets/)."""
+    return bundle_root() / 'assets'
 
 
 def lucide_dir() -> Path:

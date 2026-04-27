@@ -9,9 +9,10 @@ from PySide6.QtWidgets import (
     QSizePolicy
 )
 from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent
+from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QPixmap, QPainter, QPainterPath, QRegion
 
 from ..utils.lucide_icons import get_icon, get_pixmap
+from ..utils.paths import assets_dir
 
 
 class WelcomePanel(QWidget):
@@ -33,39 +34,67 @@ class WelcomePanel(QWidget):
         
         # ── İkon ──
         icon_label = QLabel()
-        icon_label.setPixmap(get_pixmap("upload-cloud", "#94A3B8", 80))
+        icon_path = str(assets_dir() / "app_icon.png")
+        pix = QPixmap(icon_path)
+        if not pix.isNull():
+            # 1. Önce dış boşlukları daraltıyoruz (%88 oranında tutuyoruz)
+            w, h = pix.width(), pix.height()
+            crop_size = int(min(w, h) * 0.88)
+            cx, cy = w // 2, h // 2
+            pix = pix.copy(cx - crop_size // 2, cy - crop_size // 2, crop_size, crop_size)
+            
+            # 2. Köşeleri yuvarlatıp dışını şeffaf yapıyoruz
+            size = 320
+            target = QPixmap(size, size)
+            target.fill(Qt.GlobalColor.transparent)
+            
+            painter = QPainter(target)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            
+            path = QPainterPath()
+            # Logodaki kartın yuvarlaklığına uygun bir radius (yaklaşık %18)
+            radius = size * 0.18
+            path.addRoundedRect(0, 0, size, size, radius, radius)
+            
+            painter.setClipPath(path)
+            painter.drawPixmap(0, 0, pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            painter.end()
+            
+            icon_label.setPixmap(target)
+        else:
+            icon_label.setPixmap(get_pixmap("upload-cloud", "#94A3B8", 80))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(icon_label)
         
         # ── Ana başlık ──
         title = QLabel("EypPort")
         title.setObjectName("welcomeTitle")
-        title.setFont(QFont("Segoe UI", 22, QFont.Weight.Bold))
+        title.setFont(QFont("Segoe UI", 24, QFont.Weight.Bold))
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
         
         # ── Alt başlık ──
-        subtitle = QLabel("EYP paketini buraya sürükleyin veya dosya seçin")
+        subtitle = QLabel("E-Yazışma Paketlerini, e-Posta Dosyalarını ve UDF Belgelerini\nGörüntüleyin, Yazdırın ve Dışa Aktarın")
         subtitle.setObjectName("welcomeSubtitle")
-        subtitle.setFont(QFont("Segoe UI", 12))
+        subtitle.setFont(QFont("Segoe UI", 13))
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(subtitle)
         
         # ── Boşluk ──
-        layout.addSpacing(12)
+        layout.addSpacing(15)
         
         # ── Dosya Seç butonu ──
-        self.browse_btn = QPushButton("  Dosya Seç ve Analiz Et")
+        self.browse_btn = QPushButton("  Bir Dosya veya Paket Seçin")
         self.browse_btn.setIcon(get_icon("folder-open", "#FFFFFF", 18))
         self.browse_btn.setObjectName("browseButton")
-        self.browse_btn.setFixedSize(240, 44)
+        self.browse_btn.setFixedSize(260, 48)
         self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_btn.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
         self.browse_btn.clicked.connect(self.file_browse_requested.emit)
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         
         # ── Desteklenen formatlar ──
-        formats_label = QLabel("Desteklenen: .eyp, .zip, .udf, .udf.zip")
+        formats_label = QLabel("EYP, EML ve UDF formatları tam uyumlu desteklenir")
         formats_label.setObjectName("welcomeFormats")
         formats_label.setFont(QFont("Segoe UI", 9))
         formats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)

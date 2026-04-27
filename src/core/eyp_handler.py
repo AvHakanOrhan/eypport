@@ -48,14 +48,16 @@ class EYPHandler:
             raise FileNotFoundError(f"Dosya bulunamadı: {eyp_path}")
         
         is_eml = eyp_path.lower().endswith('.eml')
+        is_udf = eyp_path.lower().endswith('.udf')
         is_package = (
             eyp_path.lower().endswith('.eyp') or 
             eyp_path.lower().endswith('.zip') or 
-            eyp_path.lower().endswith('.imz')
+            eyp_path.lower().endswith('.imz') or
+            is_udf
         )
         
-        if not is_eml and not (is_package and zipfile.is_zipfile(eyp_path)):
-            raise ValueError("Geçerli bir EYP/IMZ (ZIP) veya EML dosyası değil")
+        if not is_eml and not (is_package and (zipfile.is_zipfile(eyp_path) or is_udf)):
+            raise ValueError("Geçerli bir EYP/IMZ/UDF veya EML dosyası değil")
         
         # 2. Paket kimliği ve geçici dizin
         file_name = os.path.basename(eyp_path)
@@ -75,6 +77,14 @@ class EYPHandler:
             package.metadata = self._kep_parser.parse_eml_file(eyp_path, str(extract_path))
             package.is_valid = True
             package.signature_status = "EML İçeriği"
+        elif is_udf and not zipfile.is_zipfile(eyp_path):
+            # Standart (ZIP olmayan) UDF dosyası - Doğrudan kopyala
+            dest = os.path.join(extract_path, file_name)
+            import shutil
+            shutil.copy2(eyp_path, dest)
+            package.package_type = "udf"
+            package.signature_status = "Standalone UDF"
+            package.is_valid = True
         else:
             with zipfile.ZipFile(eyp_path, 'r') as zip_ref:
                 zip_ref.extractall(str(extract_path))
@@ -100,9 +110,17 @@ class EYPHandler:
                 package.metadata = self._kep_parser.parse_metadata("") # Bos meta
                 package.is_valid = True
                 package.signature_status = "KEP (Sadece Belge) | Üstveri (Metadata) Yok"
+            elif is_udf:
+                package.package_type = "udf"
+                package.signature_status = "UDF Paketi"
+                package.is_valid = True
             else:
                 package.package_type = "eyp"
-                package.metadata = self._xml_parser.parse_metadata(str(extract_path))
+                try:
+                    package.metadata = self._xml_parser.parse_metadata(str(extract_path))
+                except Exception:
+                    # Metadata okunamasa da devam et (boş meta)
+                    pass
         
         
         # 6. Dosyaları kategorize et
@@ -143,6 +161,14 @@ class EYPHandler:
                 # KEP ise ana_evrak.html veya ana_evrak.pdf ana evraktır
                 if package.package_type == "kep":
                     if lower_name in ["ana_evrak.html", "ana_evrak.pdf"]:
+                        package.main_document = attachment
+                    else:
+                        package.attachments.append(attachment)
+                    continue
+
+                # UDF ise .udf dosyası ana evraktır
+                if package.package_type == "udf":
+                    if lower_name.endswith(".udf"):
                         package.main_document = attachment
                     else:
                         package.attachments.append(attachment)

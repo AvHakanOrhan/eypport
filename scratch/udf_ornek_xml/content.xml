@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8" ?> 
+
+<template format_id="1.8" >
+<content><![CDATA[Burası üst yazıdır.  
+Bu kalın yazıdır
+Bu italik yazıdır
+Bu normal yazıdır
+Bu sağa yasalıdır
+Bu sola yaslıdır
+Bu iki yana yaslıdır
+Bu altı çizilidir
+Bu yazı mavidir.
+Bu yazı kırmızıdır.
+
+Bu satır girinti butonuna 1 kez basılarak  oluşturulan girintidir
+	BURADA TAB TUŞU 1 KEZ KULANILDI
+			BURADA TAB TUŞU İKİ KEZ KULLANILDI
+  BURADA BOŞLUK TUŞU 2 KEZ KULLANILDI
+
+Birinci madde
+Birinci fıkra
+İkinci Fıkra
+İkinci madde
+A. Birinci fıkra
+B. İkinci fıkra
+
+Madde işaretli
+Madde işaretli
+
+
+Hücre 1
+ Hücre 2
+Hücre 3
+ Hücre 4
+
+
+Burası 5cm genişliğinde  tablo
+ 
+ 
+ 
+
+Burası SOLA YASLI  bir paragraftır. SATIR ARALIĞI RESİMDEKİ GİBİ 1.8 DİR. Bu proje, Trabzon Barosu'nun adli yardım hizmetini kurumsallaştırma yolundaki en önemli adımıdır. Personel eliyle yürütülen "dosya toplama" süreci, bu uygulama ile avukat eliyle yürütülen "hukuki inceleme" sürecine evrilmiştir.
+
+Burası enter ile oluşturulmuş bir satır boşluktan sonra başlayan İKİ YANA YASLI ikinci paragraftır. SATIR ARALIĞI RESİMDEKİ GİBİ 1.3 DİR Claude works directly with your codebase Let Claude edit files, run commands, and ship changes right inside your terminal or IDE. çevir
+
+Burası enter ile oluşturulmuş bir satır boşluktan sonra başlayan SAĞA YASLI ikinci paragraftır. Claude works directly with your codebase Let Claude edit files, run commands, and ship changes right inside your terminal or IDE. çevir
+
+Burası enter ile oluşturulmuş bir satır boşluktan sonra başlayan ORTALANMIŞ BİR paragraftır. Claude 
+İkinci sayfa bu satır ile başlamaktadır.works directly with your codebase Let Claude edit files, run commands, and ship changes right inside your terminal or IDE. çevir
+
+TRABZON BAROSU
+ADLİ YARDIM BÜROSU
+NÖBETÇİ AVUKAT UYGULAMASI ESASLARI
+
+VİZYON VE AMAÇ
+Adli yardım hizmetinin, salt bir evrak kabul süreci olmaktan çıkarılarak profesyonel bir hukuki danışmanlık ve ön inceleme mekanizmasına dönüştürülmesidir. Bu uygulama ile:
+
+Burası alt yazıdır.   
+
+]]></content><properties><pageFormat mediaSizeName="1" leftMargin="42.525000000000006" rightMargin="42.525000000000006" topMargin="42.525000000000006" bottomMargin="42.52500000000006" paperOrientation="1" headerFOffset="20.0" footerFOffset="20.0" /></properties>
+<elements resolver="hvl-default" >
+<header><paragraph family="Times New Roman" size="12" description="Gövde"><content family="Times New Roman" size="12" description="Gövde" startOffset="0" length="22" /></paragraph></header><paragraph><content bold="true" startOffset="22" length="16" /><content startOffset="38" length="1" /></paragraph><paragraph><content italic="true" startOffset="39" length="17" /><content startOffset="56" length="1" /></paragraph><paragraph><content startOffset="57" length="18" /></paragraph><paragraph Alignment="2"><content startOffset="75" length="18" /></paragraph><paragraph><content startOffset="93" length="17" /></paragraph><paragraph Alignment="3"><content startOffset="110" length="21" /></paragraph><paragraph Alignment="3"><content underline="true" startOffset="131" length="18" /></paragraph><paragraph Alignment="3"><content foreground="-6233888" startOffset="149" length="16" /><content underline="true" startOffset="165" length="1" /></paragraph><paragraph Alignment="3"><content foreground="-196608" startOffset="166" length="19" /><content startOffset="185" length="1" /></paragraph><paragraph Alignment="3"><content startOffset="186" length="1" /></paragraph><paragraph Alignment="3" LeftIndent="36.0"><content startOffset="187" length="66" /></paragraph><paragraph Alignment="3" LeftIndent="0.0"><content startOffset="253" length="33" /></paragraph><paragraph Alignment="3" LeftIndent="0.0"><content startOffset="286" length="38" /></paragraph><paragraph Alignment="3" LeftIndent="0.0"><content startOffset="324" length="38" /></paragraph><paragraph><content startOffset="362" length="1" /></paragraph><paragraph Numbered="true" NumberType="NUMBER_TYPE_NUMBER_DOT_2" ListLevel="1" ListId="3" LeftIndent="25.0"><content startOffset="363" length="14" /></paragraph><paragraph LeftIndent="25.0" ListId="6" Numbered="true" ListLevel="1" NumberType="NUMBER_TYPE_CHAR_BIG_2"><content startOffset="377" length="14" /></paragraph><paragraph LeftIndent="25.0" ListId="6" Numbered="true" ListLevel="1" NumberType="NUMBER_TYPE_CHAR_BIG_2"><content startOffset="391" length="13" /></paragraph><paragraph Numbered="true" NumberType="NUMBER_TYPE_NUMBER_DOT_2" ListLevel="1" ListId="3" LeftIndent="25.0"><content startOffset="404" length="13" /></paragraph><paragraph LeftIndent="25.0"><content startOffset="417" length="17" /></paragraph><paragraph LeftIndent="25.0"><content startOffset="434" length="16" /></paragraph><paragraph><content startOffset="450" length="1" /></paragraph><paragraph Bulleted="true" BulletType="BULLET_TYPE_DIAMOND_2" ListLevel="1" ListId="9" LeftIndent="25.0"><content startOffset="451" length="15" /></paragraph><paragraph Bulleted="true" BulletType="BULLET_TYPE_DIAMOND_2" ListLevel="1" ListId="9" LeftIndent="25.0"><content startOffset="466" length="15" /></paragraph><paragraph><content startOffset="481" length="1" /></paragraph><paragraph><content startOffset="482" length="1" /></paragraph><table tableName="Sabit" columnCount="2" columnSpans="100,100" border="borderCell"><row rowName="row1" rowType="dataRow"><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content resolver="hvl-default" startOffset="483" length="7" /><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="490" length="1" /></paragraph></cell><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><space Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="491" length="1" /><content resolver="hvl-default" startOffset="492" length="7" /><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="499" length="1" /></paragraph></cell></row><row rowName="row2" rowType="dataRow" height="0.0"><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content resolver="hvl-default" startOffset="500" length="7" /><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="507" length="1" /></paragraph></cell><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><space Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="508" length="1" /><content resolver="hvl-default" startOffset="509" length="7" /><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="516" length="1" /></paragraph></cell></row></table><paragraph><content startOffset="517" length="1" /></paragraph><paragraph><content startOffset="518" length="1" /></paragraph><table tableName="Sabit" columnCount="2" columnSpans="100,100" border="borderCell" rowSpans="142,142"><row rowName="row1" rowType="dataRow" height="412.0"><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content startOffset="519" length="31" /></paragraph></cell><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="550" length="2" /></paragraph></cell></row><row rowName="row2" rowType="dataRow"><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="552" length="2" /></paragraph></cell><cell><paragraph Alignment="0" LeftIndent="3.0" RightIndent="1.0"><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="554" length="2" /></paragraph></cell></row></table><paragraph LineSpacing="0.79999995"><content Alignment="0" LeftIndent="3.0" RightIndent="1.0" startOffset="556" length="1" /></paragraph><paragraph LineSpacing="0.79999995"><content startOffset="557" length="302" /></paragraph><paragraph><content startOffset="859" length="1" /></paragraph><paragraph Alignment="3" LineSpacing="0.29999995"><content resolver="hvl-default" startOffset="860" length="49" /><content startOffset="909" length="50" /><content resolver="hvl-default" startOffset="959" length="37" /><content startOffset="996" length="137" /></paragraph><paragraph LineSpacing="0.29999995"><content startOffset="1133" length="1" /></paragraph><paragraph Alignment="2"><content resolver="hvl-default" startOffset="1134" length="49" /><content startOffset="1183" length="183" /></paragraph><paragraph Alignment="2"><content startOffset="1366" length="1" /></paragraph><paragraph Alignment="1"><content startOffset="1367" length="101" /></paragraph><paragraph Alignment="1"><content resolver="hvl-default" startOffset="1468" length="40" /><content startOffset="1508" length="129" /></paragraph><paragraph Alignment="1"><content startOffset="1637" length="1" /></paragraph><paragraph Alignment="1"><content bold="true" startOffset="1638" length="15" /></paragraph><paragraph Alignment="1"><content bold="true" startOffset="1653" length="19" /></paragraph><paragraph Alignment="1"><content bold="true" startOffset="1672" length="34" /><content startOffset="1706" length="1" /></paragraph><paragraph><content startOffset="1707" length="1" /></paragraph><paragraph Numbered="true" NumberType="NUMBER_TYPE_NUMBER_DOT" ListLevel="1" ListId="10" LeftIndent="25.0"><content bold="true" startOffset="1708" length="14" /><content startOffset="1722" length="1" /></paragraph><paragraph><content startOffset="1723" length="173" /></paragraph><paragraph><content startOffset="1896" length="1" /></paragraph><footer><paragraph family="Times New Roman" size="12" description="Gövde"><content family="Times New Roman" size="12" description="Gövde" startOffset="1897" length="23" /></paragraph></footer>
+</elements>
+<styles><style name="default" description="Geçerli" family="Dialog" size="12" bold="false" italic="false" foreground="-13421773" FONT_ATTRIBUTE_KEY="javax.swing.plaf.FontUIResource[family=Dialog,name=Dialog,style=plain,size=12]" /><style name="hvl-default" family="Times New Roman" size="12" description="Gövde" /></styles>
+</template>

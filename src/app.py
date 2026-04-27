@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QSplitter, QFileDialog, QMessageBox, QApplication
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QIcon
 
 from .widgets.toolbar import Toolbar
 from .widgets.metadata_panel import MetadataPanel
@@ -29,6 +29,7 @@ from .core.models import EYPPackage, EYPAttachment
 from .utils.file_utils import get_mime_category, is_udf_like_zip
 from .utils.settings import SettingsManager
 from .utils.lucide_icons import get_icon
+from .utils.paths import assets_dir
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -38,142 +39,150 @@ from .utils.lucide_icons import get_icon
 APP_STYLESHEET = """
 /* ── Global ── */
 QMainWindow {
-    background-color: #F5F7FA;
+    background-color: #F1F5F9; /* Slate 100 */
 }
 
 * {
-    font-family: "Segoe UI", sans-serif;
+    font-family: "Segoe UI", "Inter", sans-serif;
     font-size: 13px;
+    color: #1E293B; /* Slate 800 */
 }
 
 /* ── Toolbar ── */
 #mainToolbar {
     background-color: #FFFFFF;
+    border-top: 1px solid #E2E8F0;
     border-bottom: 1px solid #E2E8F0;
+    padding: 4px;
 }
 
 QToolButton {
-    background: transparent;
+    background: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
-    padding: 6px 14px;
+    padding: 8px 18px;
     color: #334155;
     font-size: 11px;
     font-weight: 600;
-    margin: 2px;
+    margin: 3px;
 }
 
 QToolButton:hover {
-    background-color: #EFF6FF;
-    border-color: #BFDBFE;
-    color: #1565C0;
+    background-color: #F8FAFC;
+    border-color: #CBD5E1;
+    color: #0F172A;
 }
 
 QToolButton:pressed {
-    background-color: #DBEAFE;
-    border-color: #93C5FD;
+    background-color: #F1F5F9;
+    border-color: #94A3B8;
 }
 
 QToolButton:disabled {
     color: #CBD5E1;
     border-color: #F1F5F9;
+    background-color: #F8FAFC;
+}
+
+#toolbar_folder_open {
+    background-color: #0F172A; /* Slate 900 */
+    border-color: #0F172A;
+    color: #FFFFFF;
+}
+
+#toolbar_folder_open:hover {
+    background-color: #1E293B;
+    border-color: #1E293B;
 }
 
 #searchInput {
     border: 1px solid #E2E8F0;
     border-radius: 6px;
-    padding: 4px 10px;
+    padding: 5px 12px;
     font-size: 11px;
     color: #334155;
     background-color: #F8FAFC;
 }
 
 #searchInput:focus {
-    border-color: #93C5FD;
+    border-color: #3B82F6; /* Blue 500 */
     background-color: #FFFFFF;
-}
-
-#searchButton {
-    border: none;
-    background: transparent;
-    border-radius: 6px;
-    padding: 4px;
-}
-
-#searchButton:hover {
-    background-color: #EFF6FF;
 }
 
 /* ── Metadata Panel (Sol) ── */
 #metadataPanel {
-    background-color: #FFFFFF;
+    background-color: #F1F5F9; /* Slate 100 */
     border-right: 1px solid #E2E8F0;
 }
 
+#metadataScroll {
+    background-color: transparent;
+}
+
+#metadataCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+#cardTitle {
+    color: #94A3B8; /* Slate 400 */
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+}
+
 #sectionHeader, QLabel[is_section_header="true"], QLabel[objectName^="hdr_"] {
-    color: #475569;
+    color: #64748B; /* Slate 500 */
     padding-top: 4px;
-    padding-bottom: 2px;
+    padding-bottom: 4px;
     letter-spacing: 0.5px;
     font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
 }
 
 #infoValueBox {
-    color: #1E293B;
-    padding: 6px 10px;
-    background-color: #F8FAFC;
+    color: #0F172A;
+    padding: 6px 12px;
+    background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
     font-size: 11px;
 }
 
 #infoLabel {
-    color: #64748B;
+    color: #94A3B8;
     font-size: 10px;
 }
 
-#copyButton {
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    padding: 2px;
-}
-
-#copyButton:hover {
-    background-color: #EFF6FF;
-}
-
 #subjectLabel {
-    color: #1E293B;
-    padding: 8px 10px;
-    background-color: #F8FAFC;
+    color: #0F172A;
+    padding: 8px 12px;
+    background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 6px;
-    line-height: 1.4;
+    line-height: 1.5;
     font-size: 11px;
-}
-
-#panelSeparator {
-    color: #E2E8F0;
-    margin: 4px 0px;
 }
 
 /* ── File Tree ── */
 #fileTreeHeader {
-    color: #64748B;
+    color: #475569;
     letter-spacing: 0.5px;
+    font-weight: 700;
+    text-transform: uppercase;
 }
 
 #fileListWidget {
     background-color: transparent;
     border: none;
-    outline: none;
 }
 
 #fileListWidget::item {
-    border-radius: 6px;
-    padding: 2px;
-    margin: 1px 0px;
+    margin: 0px 2px;
 }
 
 #fileListWidget::item:hover {
@@ -181,298 +190,112 @@ QToolButton:disabled {
 }
 
 #fileListWidget::item:selected {
-    background-color: #EFF6FF;
-    border: 1px solid #BFDBFE;
-}
-
-#fileItemMain {
-    background-color: #F0F9FF;
-    border-radius: 6px;
+    background-color: #E2E8F0;
 }
 
 #fileItem {
     background-color: transparent;
+    border-bottom: 1px solid #F1F5F9;
 }
 
-#fileItemName {
-    color: #1E293B;
-}
-
-#fileItemSize {
-    color: #94A3B8;
+#fileItemMain {
+    background-color: #F1F5F9;
+    border-bottom: 1px solid #E2E8F0;
 }
 
 /* ── Viewer Panel ── */
 #viewerPanel {
-    background-color: #FFFFFF;
-}
-
-#sourceInfoBar {
-    background-color: #F8FAFC;
-    color: #64748B;
-    border-bottom: 1px solid #E2E8F0;
-}
-
-#xmlViewer {
-    background-color: #FFFFFF;
-    border: none;
-    color: #1E293B;
-    padding: 10px;
-}
-
-#unsupportedPanel {
-    background-color: #F8FAFC;
+    background-color: #F1F5F9;
 }
 
 #viewerTabs::pane {
     border: none;
-    background-color: #FFFFFF;
+    background-color: #F1F5F9;
 }
 
 QTabBar::tab {
-    background: #F1F5F9;
-    border: 1px solid #E2E8F0;
+    background: #E2E8F0;
+    border: 1px solid #CBD5E1;
     border-bottom: none;
-    padding: 7px 18px;
-    margin-right: 1px;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
+    padding: 10px 20px;
+    padding-right: 15px; /* Manuel buton için yer açıyoruz */
+    margin-top: 4px;
+    margin-right: 4px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
     color: #64748B;
-    font-size: 11px;
-    font-weight: 500;
-    min-width: 80px;
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 150px;
 }
 
 QTabBar::tab:selected {
     background: #FFFFFF;
-    color: #1565C0;
-    font-weight: 700;
-    border-bottom: 2px solid #1565C0;
+    color: #000000;
+    border-top: 3px solid #2563EB;
+    border-left: 1px solid #E2E8F0;
+    border-right: 1px solid #E2E8F0;
+    border-bottom: none;
+    padding-bottom: 12px;
+    margin-top: 1px;
 }
 
 QTabBar::tab:hover:!selected {
-    background: #EFF6FF;
+    background: #F8FAFC;
     color: #1E293B;
-}
-
-/* Varsayılan close-button simgesini gizlememek için QTabBar::close-button özel stili kaldırıldı */
-
-#sourceInfoBar {
-    background-color: #F8FAFC;
-    color: #94A3B8;
-    border-bottom: 1px solid #F1F5F9;
-    padding-left: 12px;
-}
-
-#viewerSeparator {
-    color: #E2E8F0;
-}
-
-#udfDebugBar {
-    background-color: #F8FAFC;
-    border-bottom: 1px solid #E2E8F0;
-}
-
-#udfDebugLabel {
-    color: #475569;
-    font-size: 11px;
-    font-weight: 600;
-}
-
-#udfDebugButton {
-    background-color: #FFFFFF;
-    color: #334155;
-    border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    padding: 4px 12px;
-    font-size: 11px;
-    font-weight: 600;
-}
-
-#udfDebugButton:hover {
-    background-color: #EFF6FF;
-    border-color: #93C5FD;
-    color: #1565C0;
-}
-
-#pdfView {
-    background-color: #E2E8F0;
-    border: none;
-}
-
-#pageNavBar {
-    background-color: #F8FAFC;
-    border-top: 1px solid #E2E8F0;
-}
-
-#pageNavBar QPushButton {
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 4px;
-    color: #334155;
-    font-weight: 600;
-    font-size: 11px;
-}
-
-#pageNavBar QPushButton:hover {
-    background: #EFF6FF;
-    border-color: #93C5FD;
-}
-
-/* ── Welcome Panel ── */
-#welcomePanel {
-    background-color: #FFFFFF;
-}
-
-#welcomeTitle {
-    color: #1E293B;
-}
-
-#welcomeSubtitle {
-    color: #94A3B8;
-}
-
-#welcomeFormats {
-    color: #CBD5E1;
-}
-
-#browseButton {
-    background-color: #1565C0;
-    color: #FFFFFF;
-    border: none;
-    border-radius: 8px;
-    padding: 8px 20px;
-}
-
-#browseButton:hover {
-    background-color: #1E88E5;
-}
-
-#browseButton:pressed {
-    background-color: #0D47A1;
-}
-
-#welcomePanel[dragOver="true"] {
-    border: 2px dashed #1565C0;
-    background-color: #EFF6FF;
-}
-
-/* ── Unsupported Panel ── */
-#unsupportedPanel {
-    background-color: #FFFFFF;
-}
-
-#externalOpenButton {
-    background-color: #1565C0;
-    color: #FFFFFF;
-    border: none;
-    border-radius: 6px;
-    padding: 6px 16px;
-}
-
-#externalOpenButton:hover {
-    background-color: #1E88E5;
 }
 
 /* ── Status Bar ── */
 #statusBar {
-    background-color: #0F172A;
-    border-top: 1px solid #1E293B;
+    background-color: #0F172A; /* Slate 900 */
+    color: #94A3B8;
 }
 
 #statusText {
     color: #94A3B8;
     font-size: 10px;
-}
-
-#statusText {
-    color: #94A3B8;
-    font-size: 10px;
+    font-weight: 500;
 }
 
 #zoomButton {
     background: transparent;
     border: none;
-    border-radius: 3px;
     padding: 2px;
 }
 
-#zoomButton:hover {
-    background-color: #1E293B;
-}
-
-#zoomSlider {
-    height: 16px;
+#zoomLabel {
+    color: #CBD5E1;
+    font-size: 10px;
 }
 
 #zoomSlider::groove:horizontal {
-    border: none;
-    height: 4px;
     background: #334155;
+    height: 4px;
     border-radius: 2px;
 }
 
 #zoomSlider::handle:horizontal {
-    background: #60A5FA;
-    border: none;
+    background: #F8FAFC;
     width: 12px;
     height: 12px;
     margin: -4px 0;
     border-radius: 6px;
 }
 
-#zoomSlider::handle:horizontal:hover {
-    background: #93C5FD;
-}
-
-#zoomLabel {
-    color: #94A3B8;
-    font-size: 10px;
-}
-
 /* ── Scrollbar ── */
 QScrollBar:vertical {
-    background: #F1F5F9;
-    width: 10px;
-    border: none;
-    border-radius: 5px;
+    background: #F8FAFC;
+    width: 8px;
 }
 
 QScrollBar::handle:vertical {
     background: #CBD5E1;
-    border-radius: 5px;
-    min-height: 30px;
+    border-radius: 4px;
 }
 
 QScrollBar::handle:vertical:hover {
     background: #94A3B8;
 }
-
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-    height: 0px;
-}
-
-QScrollBar:horizontal {
-    background: #F1F5F9;
-    height: 10px;
-    border: none;
-    border-radius: 5px;
-}
-
-QScrollBar::handle:horizontal {
-    background: #CBD5E1;
-    border-radius: 5px;
-    min-width: 30px;
-}
-
-QScrollBar::handle:horizontal:hover {
-    background: #94A3B8;
-}
-
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-    width: 0px;
-}
-
 /* ── Splitter ── */
 QSplitter::handle {
     background-color: #E2E8F0;
@@ -480,7 +303,7 @@ QSplitter::handle {
 }
 
 QSplitter::handle:hover {
-    background-color: #93C5FD;
+    background-color: #3B82F6;
 }
 
 /* ── MessageBox / Dialog ── */
@@ -494,17 +317,16 @@ QMessageBox QLabel {
 }
 
 QMessageBox QPushButton {
-    background-color: #1565C0;
+    background-color: #0F172A;
     color: #FFFFFF;
     border: none;
     border-radius: 6px;
     padding: 6px 20px;
     font-weight: 600;
-    min-width: 80px;
 }
 
 QMessageBox QPushButton:hover {
-    background-color: #1E88E5;
+    background-color: #1E293B;
 }
 """
 
@@ -597,7 +419,11 @@ class EypPortApp(QMainWindow):
                 self.resize(w, h)
         
         # Uygulama ikonu
-        self.setWindowIcon(get_icon("file-text", "#1565C0", 32))
+        icon_path = str(assets_dir() / "app_icon.png")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+        else:
+            self.setWindowIcon(get_icon("file-text", "#1565C0", 32))
     
     def _setup_ui(self):
         """UI bileşenlerini oluşturur ve düzenler."""
@@ -609,40 +435,50 @@ class EypPortApp(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
         
-        # ═══ 1. TOOLBAR (ÜST) ═══
-        self.toolbar = Toolbar()
-        main_layout.addWidget(self.toolbar)
-        
-        # ═══ 2. İÇERİK ALANI (ORTA) ═══
+        # ═══ ANA İÇERİK (Yatay Düzen) ═══
         content_widget = QWidget()
         content_layout = QHBoxLayout(content_widget)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
         
-        # Sol: Metadata Panel
-        self.metadata_panel = MetadataPanel()
-        content_layout.addWidget(self.metadata_panel)
+        # --- SOL TARAF: [Butonlar + Veri Paneli] ---
+        left_side = QWidget()
+        left_side.setObjectName("leftSideContainer")
+        left_side.setFixedWidth(480) # Sıkışmayı önlemek için 480px yapıldı
         
-        # Sağ: Viewer Panel + Welcome Panel (stacked)
+        left_v_layout = QVBoxLayout(left_side)
+        left_v_layout.setContentsMargins(0, 0, 0, 0)
+        left_v_layout.setSpacing(0)
+        
+        # Üstte Butonlar
+        self.toolbar = Toolbar()
+        left_v_layout.addWidget(self.toolbar)
+        
+        # Altta Veri Paneli
+        self.metadata_panel = MetadataPanel()
+        left_v_layout.addWidget(self.metadata_panel)
+        
+        content_layout.addWidget(left_side)
+        
+        # --- SAĞ TARAF: [Belge Görüntüleyici] ---
+        right_side = QWidget()
+        right_layout = QVBoxLayout(right_side)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+        
         self.viewer_panel = ViewerPanel()
         self.welcome_panel = WelcomePanel()
         
-        # Başlangıçta welcome göster, viewer gizle
+        right_layout.addWidget(self.welcome_panel)
+        right_layout.addWidget(self.viewer_panel)
+        
         self.viewer_panel.setVisible(False)
         
-        # Sağ taraf container
-        right_container = QWidget()
-        self.right_layout = QVBoxLayout(right_container)
-        self.right_layout.setContentsMargins(0, 0, 0, 0)
-        self.right_layout.setSpacing(0)
-        self.right_layout.addWidget(self.welcome_panel)
-        self.right_layout.addWidget(self.viewer_panel)
-        
-        content_layout.addWidget(right_container, 1)  # stretch=1
+        content_layout.addWidget(right_side, 1) # Sağ taraf esnek
         
         main_layout.addWidget(content_widget, 1)
         
-        # ═══ 3. STATUS BAR (ALT) ═══
+        # ═══ STATUS BAR (ALT) ═══
         self.status_bar = StatusBar()
         main_layout.addWidget(self.status_bar)
         
@@ -669,8 +505,9 @@ class EypPortApp(QMainWindow):
         # Status bar zoom
         self.status_bar.zoom_changed.connect(self._on_zoom_changed)
         
-        # Viewer zoom geri bildirimi
+        # Viewer zoom ve paket değişimi geri bildirimi
         self.viewer_panel.zoom_changed.connect(self.status_bar.set_zoom)
+        self.viewer_panel.package_focus_changed.connect(self._on_active_package_changed)
     
     def _apply_stylesheet(self):
         """QSS stilini uygular."""
@@ -824,12 +661,8 @@ class EypPortApp(QMainWindow):
         # Metadata paneli
         self.metadata_panel.update_data(package)
         
-        # Welcome'ı gizle, viewer'ı göster
         self.welcome_panel.setVisible(False)
         self.viewer_panel.setVisible(True)
-        
-        # Mevcut sekmeleri kapat
-        self.viewer_panel.close_all_tabs()
         
         # Ana belgeyi otomatik aç
         if package.main_document:
@@ -850,6 +683,16 @@ class EypPortApp(QMainWindow):
             self.status_bar.set_signature_status(f"[OK] {status_text}", True)
         else:
             self.status_bar.set_signature_status(status_text, False)
+            
+    def _on_active_package_changed(self, package: Optional[EYPPackage]):
+        """Aktif sekme değiştiğinde yan paneli günceller."""
+        self._current_package = package
+        if package:
+            self.metadata_panel.update_data(package)
+        else:
+            # Tüm sekmeler kapandıysa welcome göster
+            self.viewer_panel.setVisible(False)
+            self.welcome_panel.setVisible(True)
     
     def _on_file_selected(self, attachment: EYPAttachment):
         """Metadata panelinden dosya seçildiğinde."""
@@ -932,14 +775,9 @@ class EypPortApp(QMainWindow):
     
     def _show_settings(self):
         """Ayarlar diyaloğunu gösterir."""
-        # Basit tema değiştirme (genişletilebilir)
-        QMessageBox.information(
-            self, "Ayarlar",
-            "EypPort v1.0\n\n"
-            "E-Yazışma Paketi İzleyici\n"
-            "PySide6 Qt 6 Widgets tabanlı\n\n"
-            "Açık Kaynak Proje"
-        )
+        from .widgets.settings_dialog import SettingsDialog
+        dialog = SettingsDialog(self)
+        dialog.exec()
     
     # ═══════════════════════════════════════════════════════════
     # ZOOM VE NAVİGASYON

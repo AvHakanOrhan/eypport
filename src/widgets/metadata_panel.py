@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QHBoxLayout,
     QFrame, QPushButton, QScrollArea, QSizePolicy,
     QApplication, QToolTip, QDialog, QListWidget, QListWidgetItem,
-    QDialogButtonBox, QAbstractItemView
+    QDialogButtonBox, QAbstractItemView, QGridLayout
 )
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QFont, QCursor
@@ -81,7 +81,7 @@ class MetadataPanel(QWidget):
     
     file_selected = Signal(object)  # EYPAttachment
     
-    PANEL_WIDTH = 420
+    PANEL_WIDTH = 460
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -97,7 +97,7 @@ class MetadataPanel(QWidget):
         self.urgency_badge.setVisible(True)
         
         # Stil belirle
-        style_base = "padding: 2px 8px; border-radius: 4px; font-weight: bold; font-size: 10px; color: white;"
+        style_base = "padding: 3px 10px; border-radius: 5px; font-weight: bold; font-size: 10px; color: white;"
         
         lower_text = text.lower()
         if any(x in lower_text for x in ["acele", "ivedi", "çak ivedi", "ivedi", "acl", "ivd", "civ"]):
@@ -114,7 +114,11 @@ class MetadataPanel(QWidget):
                 self.urgency_badge.setStyleSheet(f"{style_base} background-color: #94A3B8; color: #FFFFFF;")
 
     def _setup_ui(self):
-        # Scroll area ile sarmalayalım (çok fazla metadata olabilir)
+        # Ana widget için layout oluşturalım
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        
+        # Scroll area ile sarmalayalım
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -123,84 +127,157 @@ class MetadataPanel(QWidget):
         
         inner = QWidget()
         layout = QVBoxLayout(inner)
-        layout.setContentsMargins(10, 8, 10, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
         
         # ═══════════════════════════════════════
-        # METADATA BİLGİLERİ (Grup)
+        # CARD 1: TARAFLAR & KONU
         # ═══════════════════════════════════════
+        taraflar_layout = QVBoxLayout()
+        taraflar_layout.setSpacing(6)
         
         # 1. GÖNDEREN
-        self.sender_label, _ = self._add_info_block(layout, "GÖNDEREN", "senderBox")
+        self.sender_label, _ = self._add_info_block(taraflar_layout, "GÖNDEREN", "senderBox")
 
         # 2. ALICI
         self.receiver_label, self.more_alici_btn = self._add_info_block(
-            layout, "ALICI", "receiverBox", is_more_btn=True
+            taraflar_layout, "ALICI", "receiverBox", is_more_btn=True
         )
         self.more_alici_btn.clicked.connect(self._show_receivers_dialog)
         
-        # 3. KONU (Single box fix)
+        # 3. KONU
         konu_header = QLabel("KONU")
         konu_header.setObjectName("sectionHeader")
-        layout.addWidget(konu_header)
+        taraflar_layout.addWidget(konu_header)
         
         self.subject_label = QLabel("—")
         self.subject_label.setObjectName("subjectLabel")
         self.subject_label.setWordWrap(True)
         self.subject_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.subject_label)
+        taraflar_layout.addWidget(self.subject_label)
         
-        # 4. BELGE ID
-        self.belge_id_value, self.copy_id_btn = self._add_info_block(
-            layout, "BELGE ID", "belgeIdValue", is_copyable=True, is_horizontal=True
+        layout.addWidget(self._create_card("TARAFLAR & KONU", taraflar_layout))
+        
+        # ═══════════════════════════════════════
+        # CARD 2: BELGE KİMLİĞİ
+        # ═══════════════════════════════════════
+        kimlik_widget = QWidget()
+        kimlik_grid = QGridLayout(kimlik_widget)
+        kimlik_grid.setContentsMargins(0, 0, 0, 0)
+        kimlik_grid.setHorizontalSpacing(10)
+        kimlik_grid.setVerticalSpacing(8)
+        
+        # 4. İLETİ ID
+        self.hdr_id = QLabel("İLETİ ID :")
+        self.hdr_id.setObjectName("hdr_belgeIdValue")
+        self.hdr_id.setFixedWidth(100)
+        kimlik_grid.addWidget(self.hdr_id, 0, 0)
+        
+        self.belge_id_value, self.copy_id_btn = self._add_info_block_to_grid(
+            kimlik_grid, 0, 1, "belgeIdValue", is_copyable=True
         )
         self.copy_id_btn.clicked.connect(self._copy_belge_id)
         
-        # 5. TARİH ve İVEDİLİK (Aynı Satırda)
-        tarih_row = QHBoxLayout()
-        tarih_row.setSpacing(10)
+        # 5. TARİH
+        self.hdr_tarih = QLabel("TARİH :")
+        self.hdr_tarih.setObjectName("hdr_tarihValue")
+        self.hdr_tarih.setFixedWidth(100)
+        kimlik_grid.addWidget(self.hdr_tarih, 1, 0)
         
-        self.tarih_value, _ = self._add_info_block(
-            tarih_row, "TARİH", "tarihValue", is_horizontal=True
+        self.tarih_value, _ = self._add_info_block_to_grid(
+            kimlik_grid, 1, 1, "tarihValue"
         )
         
+        # İvedilik Rozeti (3. Sütun)
         self.urgency_badge = QLabel("NORMAL")
         self.urgency_badge.setObjectName("urgencyBadge")
         self.urgency_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.urgency_badge.setFixedHeight(22)
+        self.urgency_badge.setFixedHeight(24)
+        self.urgency_badge.setFixedWidth(80)
         self.urgency_badge.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         self.urgency_badge.setVisible(False)
-        tarih_row.addWidget(self.urgency_badge)
+        kimlik_grid.addWidget(self.urgency_badge, 1, 2)
         
-        layout.addLayout(tarih_row)
-
         # 6. SAYI
-        self.sayi_value, self.copy_sayi_btn = self._add_info_block(
-            layout, "SAYI", "sayiValue", is_copyable=True, is_horizontal=True
+        self.hdr_sayi = QLabel("SAYI :")
+        self.hdr_sayi.setObjectName("hdr_sayiValue")
+        self.hdr_sayi.setFixedWidth(100)
+        kimlik_grid.addWidget(self.hdr_sayi, 2, 0)
+        
+        self.sayi_value, self.copy_sayi_btn = self._add_info_block_to_grid(
+            kimlik_grid, 2, 1, "sayiValue", is_copyable=True
         )
         self.copy_sayi_btn.clicked.connect(self._copy_sayi)
-
         
-        # ── Ayırıcı ──
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setObjectName("panelSeparator")
-        layout.addWidget(separator)
+        kimlik_grid.setColumnStretch(1, 1)
+        layout.addWidget(self._create_card("BELGE KİMLİĞİ", kimlik_widget))
         
         # ═══════════════════════════════════════
-        # EKLER BÖLÜMÜ
-        # .udf dosyalar kilit ikonu ile gösterilir
+        # CARD 3: EKLER
         # ═══════════════════════════════════════
+        ekler_layout = QVBoxLayout()
+        ekler_layout.setContentsMargins(0, 0, 0, 0)
+        
         self.file_tree = FileTree()
         self.file_tree.file_clicked.connect(self.file_selected.emit)
-        layout.addWidget(self.file_tree, 1)  # stretch=1 ile esnek
+        ekler_layout.addWidget(self.file_tree)
+        
+        self.ekler_card = self._create_card("EKLER", ekler_layout)
+        layout.addWidget(self.ekler_card, 1)
         
         # Scroll area'yı ana layout'a ekle
         scroll.setWidget(inner)
+        self.layout().addWidget(scroll)
+
+    def _add_info_block_to_grid(self, grid: QGridLayout, row: int, col: int, object_name: str, is_copyable=False):
+        """Grid içine bilgi bloğu ekler (Sabit Boyutlu - UDF Standartı)."""
+        container = QFrame()
+        container.setObjectName("infoValueBox")
+        # UDF'deki o toplu görünüm için sabit genişlik
+        container.setFixedWidth(320)
         
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.addWidget(scroll)
+        container_layout = QHBoxLayout(container)
+        container_layout.setContentsMargins(8, 4, 8, 4)
+        container_layout.setSpacing(4)
+        
+        value_label = QLabel("—")
+        value_label.setObjectName(object_name)
+        value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        container_layout.addWidget(value_label, 1)
+        
+        action_btn = None
+        if is_copyable:
+            action_btn = QPushButton()
+            action_btn.setIcon(get_icon("copy", "#94A3B8", 12))
+            action_btn.setFixedSize(18, 18)
+            action_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            action_btn.setObjectName("copyButton")
+            container_layout.addWidget(action_btn)
+            
+        grid.addWidget(container, row, col)
+        return value_label, action_btn
+
+    def _create_card(self, title: str, content) -> QFrame:
+        """İçeriği beyaz bir kart içine sarmalar (Başlık kaldırıldı)."""
+        card = QFrame()
+        card.setObjectName("metadataCard")
+        
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(10, 8, 10, 8)
+        card_layout.setSpacing(2)
+        
+        # İçerik widget veya layout ise ekle
+        from PySide6.QtWidgets import QLayout
+        if isinstance(content, QLayout):
+            card_layout.addLayout(content)
+        elif isinstance(content, QWidget):
+            # Widget ise bir layout içine alıp ekleyelim veya doğrudan ekleyelim
+            inner_layout = QVBoxLayout()
+            inner_layout.setContentsMargins(0, 0, 0, 0)
+            inner_layout.addWidget(content)
+            card_layout.addLayout(inner_layout)
+        
+        return card
     
     def _add_info_block(self, parent_layout, label_text, object_name, is_copyable=False, is_horizontal=False, is_more_btn=False):
         """Uniform bir bilgi bloğu oluşturur: Etiket + Kutu (Değer)."""
@@ -209,13 +286,17 @@ class MetadataPanel(QWidget):
             row_widget = QWidget()
             row_layout = QHBoxLayout(row_widget)
             row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(10)
+            row_layout.setSpacing(8)
             
             # Etiket (Yatay modda sonuna : eklenir)
             header = QLabel(f"{label_text} :")
             header.setObjectName(f"hdr_{object_name}")
-            header.setFixedWidth(80) # Hizalama için sabit genişlik
+            header.setFixedWidth(100) # Hizalama için genişletildi
             row_layout.addWidget(header)
+            
+            # Referansları saklayalım
+            if "sender" in object_name: self.hdr_sender = header
+            elif "receiver" in object_name: self.hdr_receiver = header
             
             target_layout = row_layout
             parent_layout.addWidget(row_widget)
@@ -255,7 +336,7 @@ class MetadataPanel(QWidget):
         container = QFrame()
         container.setObjectName("infoValueBox")
         container_layout = QHBoxLayout(container)
-        container_layout.setContentsMargins(6, 4, 6, 4)
+        container_layout.setContentsMargins(8, 4, 8, 4)
         container_layout.setSpacing(4)
         
         value_label = QLabel("—")
@@ -303,22 +384,15 @@ class MetadataPanel(QWidget):
         # Tarih formatlama
         self.tarih_value.setText(format_eyp_date(meta.date))
         
-        # ── Dinamik Etiket Güncellemesi (EYP vs KEP) ──
-        hdr_sender = self.findChild(QLabel, "hdr_senderBox")
-        hdr_receiver = self.findChild(QLabel, "hdr_receiverBox")
-        hdr_belge_id = self.findChild(QLabel, "hdr_belgeIdValue")
-        hdr_sayi = self.findChild(QLabel, "hdr_sayiValue")
+        # ── Dinamik Etiket Güncellemesi (Standartlaştırıldı) ──
+        # Not: self.hdr_sender, self.hdr_receiver ve self.hdr_id artık doğrudan referanslıdır
+        if hasattr(self, 'hdr_sender') and self.hdr_sender: self.hdr_sender.setText("GÖNDEREN")
+        if hasattr(self, 'hdr_receiver') and self.hdr_receiver: self.hdr_receiver.setText("ALICI")
+        if hasattr(self, 'hdr_id') and self.hdr_id: self.hdr_id.setText("İLETİ ID :")
         
         if package.package_type == "kep":
-            if hdr_sender: hdr_sender.setText("KİMDEN (FROM)")
-            if hdr_receiver: hdr_receiver.setText("KİME (TO)")
-            if hdr_belge_id: hdr_belge_id.setText("İLETİ ID :")
             # KEP'te urgency genelde olmaz
             meta.urgency = ""
-        else:
-            if hdr_sender: hdr_sender.setText("GÖNDEREN")
-            if hdr_receiver: hdr_receiver.setText("ALICI")
-            if hdr_belge_id: hdr_belge_id.setText("BELGE ID :")
         # ── İvedilik (Urgency) UI ──
         self._update_urgency_ui(meta.urgency)
         

@@ -26,10 +26,10 @@ class Toolbar(QWidget):
     settings_clicked = Signal()
     
     # Tasarım sabitleri
-    TOOLBAR_HEIGHT = 48
+    TOOLBAR_HEIGHT = 50
     BUTTON_ICON_SIZE = 18
-    ICON_COLOR = "#475569"
-    ICON_COLOR_HOVER = "#1565C0"
+    ICON_COLOR = "#334155"
+    ICON_COLOR_HOVER = "#0F172A"
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -39,25 +39,19 @@ class Toolbar(QWidget):
     
     def _setup_ui(self):
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 4, 12, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(16, 4, 16, 4)
+        layout.setSpacing(10)
         
         # ── Aksiyon Butonları ──
         self.btn_open = self._create_button("folder-open", "EYP/EML DOSYASI AÇ")
+        # Primary button background is set by QSS; keep icon readable on dark background.
+        self.btn_open.setIcon(get_icon("folder-open", "#FFFFFF", self.BUTTON_ICON_SIZE))
         self.btn_open.clicked.connect(self.open_file_clicked.emit)
         layout.addWidget(self.btn_open)
 
         self.btn_open_udf = self._create_button("file-text", "UDF AÇ")
         self.btn_open_udf.clicked.connect(self.open_udf_clicked.emit)
         layout.addWidget(self.btn_open_udf)
-        
-        self.btn_export = self._create_button("download", "DIŞA AKTAR")
-        self.btn_export.clicked.connect(self.export_clicked.emit)
-        layout.addWidget(self.btn_export)
-        
-        self.btn_print = self._create_button("printer", "YAZDIR")
-        self.btn_print.clicked.connect(self.print_clicked.emit)
-        layout.addWidget(self.btn_print)
         
         self.btn_settings = self._create_button("settings", "AYARLAR")
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
@@ -75,6 +69,7 @@ class Toolbar(QWidget):
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setObjectName(f"toolbar_{icon_name.replace('-', '_')}")
+        btn.setMinimumWidth(112)
         
         font = QFont("Segoe UI", 10, QFont.Weight.DemiBold)
         btn.setFont(font)
@@ -82,9 +77,9 @@ class Toolbar(QWidget):
         return btn
     
     def set_export_enabled(self, enabled: bool):
-        """Dışa aktarma butonunu aktif/pasif yapar."""
-        self.btn_export.setEnabled(enabled)
+        """Dışa aktarma butonu yan panele taşındı."""
+        pass
     
     def set_print_enabled(self, enabled: bool):
-        """Yazdırma butonunu aktif/pasif yapar."""
-        self.btn_print.setEnabled(enabled)
+        """Yazdırma butonu yan panele taşındı."""
+        pass

@@ -1,8 +1,8 @@
-﻿"""
-document_session.py â€” Belge Oturum YÃ¶netimi
+"""
+document_session.py — Belge Oturum Yönetimi
 
-Her aÃ§Ä±k sekme iÃ§in bir DocumentSession Ã¶rneÄŸi.
-Ã–nbellek zinciri ve gÃ¶rÃ¼ntÃ¼leme durumunu yÃ¶netir.
+Her açık sekme için bir DocumentSession örneği.
+Önbellek zinciri ve görüntüleme durumunu yönetir.
 """
 
 import os
@@ -230,7 +230,7 @@ class DocumentSession:
             # Ã–nce metni gÃ¼venli ÅŸekilde oku
             content = self._read_safe_text()
             if content.startswith("Error: Binary Content"):
-                return "Bu dosya ikili (binary) veri iÃ§eriyor ve XML olarak gÃ¶rÃ¼ntÃ¼lenemez."
+                return "Bu dosya ikili (binary) veri içeriyor ve XML olarak görüntülenemez."
             
             import xml.dom.minidom
             # Pretty print
@@ -238,16 +238,117 @@ class DocumentSession:
             pretty_xml = dom.toprettyxml(indent="  ")
             return "\n".join([line for line in pretty_xml.splitlines() if line.strip()])
         except Exception as e:
-            # EÄŸer XML parse hatasÄ±ysa ama metin okunabildiyse, ham metni gÃ¶ster
+            # Eğer XML parse hatasıysa ama metin okunabildiyse, ham metni göster
             if 'content' in locals() and content:
-                return f"XML AyrÄ±ÅŸtÄ±rma HatasÄ± (Ham Metin GÃ¶steriliyor):\n\n{content}"
-            return f"XML Okuma HatasÄ±: {str(e)}"
+                return f"XML Ayrıştırma Hatası (Ham Metin Gösteriliyor):\n\n{content}"
+            return f"XML Okuma Hatası: {str(e)}"
+
+
+    @property
+    def is_dava_xml(self) -> bool:
+        """Dosya bilgileri XML'i <dava> koklu UYAP formatinda mi?"""
+        if not self.is_xml:
+            return False
+        try:
+            with open(self.file_path, "rb") as f:
+                first_bytes = f.read(512).decode("utf-8", errors="replace")
+            return "<dava>" in first_bytes.lower()
+        except Exception:
+            return False
+
+    def get_dava_bilgileri_html(self) -> str:
+        """<dava> koklu dosya bilgileri XML'ini HTML kart gorunumune cevirir."""
+        import xml.etree.ElementTree as _ET
+        from html import escape as _esc
+        try:
+            tree = _ET.parse(self.file_path)
+            root = tree.getroot()
+
+            def txt(path):
+                e = root.find(path)
+                return _esc(e.text.strip()) if e is not None and e.text else "\u2014"
+
+            mahkeme   = txt("birim/adi")
+            dosya_no  = txt("dosyabilgileri/dosyano")
+            dosya_tur = txt("dosyabilgileri/dosyatur")
+            barkod    = txt("barkodNo")
+
+            rol_renk = {
+                "davaci":   ("#1D4ED8", "#EFF6FF"),
+                "davali":   ("#B45309", "#FFFBEB"),
+                "alacakli": ("#1D4ED8", "#EFF6FF"),
+                "borclu":   ("#B45309", "#FFFBEB"),
+                "vekil":    ("#059669", "#ECFDF5"),
+                "mudahil":  ("#7C3AED", "#F5F3FF"),
+            }
+
+            def rol_stil(rol_raw):
+                key = rol_raw.lower()
+                for fr, to in [("\u0131","i"),("\u00fc","u"),("\u00f6","o"),("\u015f","s"),("\u011f","g"),("\u00e7","c")]:
+                    key = key.replace(fr, to)
+                key = key.replace(" ", "")
+                for k, (fg, bg) in rol_renk.items():
+                    if k in key:
+                        return fg, bg
+                return "#475569", "#F1F5F9"
+
+            taraf_rows = ""
+            for taraf in root.findall(".//taraf"):
+                ad_e  = taraf.find("tarafadi")
+                rol_e = taraf.find("tarafrolu")
+                ad  = _esc(ad_e.text.strip())  if ad_e  is not None and ad_e.text  else "\u2014"
+                rol = _esc(rol_e.text.strip()) if rol_e is not None and rol_e.text else "\u2014"
+                fg, bg = rol_stil(rol)
+                taraf_rows += (
+                    f"<tr>"
+                    f'<td style="padding:9px 14px;border-bottom:1px solid #F1F5F9;font-weight:600;color:#0F172A">{ad}</td>'
+                    f'<td style="padding:9px 14px;border-bottom:1px solid #F1F5F9;">'
+                    f'<span style="background:{bg};color:{fg};padding:2px 10px;border-radius:12px;font-size:11px;font-weight:700">{rol}</span>'
+                    f"</td></tr>"
+                )
+
+            css = (
+                "body{margin:0;padding:24px;background:#F1F5F9;"
+                "font-family:'Segoe UI',Inter,sans-serif;color:#1E293B;font-size:13px}"
+                ".card{background:#fff;border:1px solid #E2E8F0;border-radius:12px;"
+                "padding:20px 24px;margin-bottom:16px;box-shadow:0 2px 8px rgba(15,23,42,.06)}"
+                ".card-title{font-size:10px;font-weight:800;letter-spacing:1px;color:#94A3B8;"
+                "margin-bottom:14px}"
+                ".row{display:flex;align-items:flex-start;margin-bottom:10px;gap:12px}"
+                ".lbl{min-width:110px;font-size:11px;font-weight:700;color:#64748B;"
+                "letter-spacing:.4px;padding-top:4px}"
+                ".val{flex:1;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;"
+                "padding:6px 12px;font-size:12px;color:#0F172A}"
+                "table{width:100%;border-collapse:collapse}"
+                "th{text-align:left;font-size:10px;font-weight:700;color:#94A3B8;"
+                "letter-spacing:.5px;padding:0 14px 8px;"
+                "border-bottom:2px solid #E2E8F0}"
+            )
+            return (
+                f'<!DOCTYPE html><html><head><meta charset="utf-8">'
+                f"<style>{css}</style></head><body>"
+                f'<div class="card">'
+                f'<div class="card-title">DOSYA BİLGİLERİ</div>'
+                f'<div class="row"><span class="lbl">MAHKEME</span><span class="val">{mahkeme}</span></div>'
+                f'<div class="row"><span class="lbl">DOSYA NO</span><span class="val">{dosya_no}</span></div>'
+                f'<div class="row"><span class="lbl">TÜRÜ</span><span class="val">{dosya_tur}</span></div>'
+                f'<div class="row"><span class="lbl">BARKOD</span><span class="val">{barkod}</span></div>'
+                f"</div>"
+                f'<div class="card">'
+                f'<div class="card-title">TARAFLAR</div>'
+                f"<table><tr><th>AD SOYAD / UNVAN</th><th>ROLÜ</th></tr>"
+                f"{taraf_rows}"
+                f"</table></div>"
+                f"</body></html>"
+            )
+        except Exception as e:
+            return f"<pre>Dosya bilgileri okunamadi: {e}</pre>"
 
     def get_text_content(self) -> str:
         """Metin/HTML dosyasÄ±nÄ± okur."""
         content = self._read_safe_text()
         if content.startswith("Error: Binary Content"):
-            return "Bu dosya ikili (binary) veri iÃ§eriyor ve metin olarak gÃ¶rÃ¼ntÃ¼lenemez."
+            return "Bu dosya ikili (binary) veri içeriyor ve metin olarak görüntülenemez."
         return content
 
     def get_signature_content(self) -> str:
@@ -266,7 +367,7 @@ class DocumentSession:
             return f"Ä°mza dosyasÄ± okunamadÄ±: {e}"
 
         lines = [
-            "IMZ/Binary Dosya Ã–zeti",
+            "IMZ/Binary Dosya Özeti",
             f"Dosya: {self.file_name}",
             f"Boyut: {size_bytes} bayt",
             "",
@@ -277,7 +378,7 @@ class DocumentSession:
             lines.append(f"Tahmin Edilen Format: {signature_hint}")
             lines.append("")
 
-        lines.append("Ä°lk 256 bayt (HEX + ASCII):")
+        lines.append("İlk 256 bayt (HEX + ASCII):")
         lines.append(self._format_hex_dump(data[:256]))
 
         return "\n".join(lines)
@@ -673,9 +774,23 @@ class DocumentSession:
       background: #fff;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
       box-sizing: border-box;
-      border-top: 6px solid #42a5b8;
       position: relative;
       overflow: hidden;
+    }}
+    @media print {{
+      body {{ background: #fff !important; }}
+      .udf-page-wrap {{ 
+        margin: 0 !important; 
+        padding: 0 !important;
+        page-break-after: always !important;
+        break-after: page !important;
+      }}
+      .udf-page {{ 
+        border-top: none !important; 
+        box-shadow: none !important;
+        margin: 0 !important;
+      }}
+      .udf-page-separator {{ display: none !important; }}
     }}
     .udf-page-background {{
       position: absolute;
@@ -703,25 +818,29 @@ class DocumentSession:
       width: 100%;
       position: relative;
       z-index: 1;
-    }}
-    .udf-header {{
       margin-bottom: 12px;
     }}
     .udf-footer {{
       position: absolute;
       left: 57px;
       right: 57px;
-      bottom: 52px;
-      z-index: 1;
+      bottom: 35px;
+      z-index: 5;
+      pointer-events: none;
+    }}
+    .udf-page-number {{
+       z-index: 6;
+       pointer-events: none;
     }}
     .udf-validation-footer {{
       position: absolute;
       left: 42px;
       right: 42px;
-      bottom: 8px;
-      z-index: 2;
+      bottom: 10px;
+      z-index: 10;
       pointer-events: none;
       color: #333;
+      font-size: 10px;
     }}
     .udf-validation-text {{
       border-top: 1px solid #c9c9c9;
@@ -763,6 +882,8 @@ class DocumentSession:
     }}
     .udf-tab {{
       display: inline-block;
+      width: 2.2em; /* Standart sekme genişliği */
+      text-decoration: inherit;
       white-space: pre;
     }}
     .udf-list-marker {{
@@ -872,7 +993,7 @@ class DocumentSession:
 </html>"""
 
     def _render_embedded_pdf_html(self, zip_file: zipfile.ZipFile, info: UDFPackageInfo) -> str:
-        """GÃ¶mÃ¼lÃ¼ PDF iÃ§eren UDF iÃ§in HTML Ã¶nizleme Ã¼retir."""
+        """Gömülü PDF içeren UDF için HTML önizleme üretir."""
         try:
             raw = zip_file.read(info.pdf_name)
             pdf_b64 = base64.b64encode(raw).decode("ascii")
@@ -897,10 +1018,10 @@ class DocumentSession:
 </body>
 </html>"""
         except Exception as e:
-            return self._wrap_html_pre(f"GÃ¶mÃ¼lÃ¼ PDF Ã¶nizleme hatasÄ±: {e}")
+            return self._wrap_html_pre(f"Gömülü PDF önizleme hatası: {e}")
 
     def _render_embedded_docx_html(self, zip_file: zipfile.ZipFile, info: UDFPackageInfo) -> str:
-        """GÃ¶mÃ¼lÃ¼ DOCX iÃ§eren UDF iÃ§in metin aÄŸÄ±rlÄ±klÄ± HTML Ã¶nizleme Ã¼retir."""
+        """Gömülü DOCX içeren UDF için metin ağırlıklı HTML önizleme üretir."""
         try:
             raw = zip_file.read(info.docx_name)
             with zipfile.ZipFile(self._bytes_to_zip_stream(raw), 'r') as docx_zip:
@@ -933,16 +1054,16 @@ class DocumentSession:
 </head>
 <body>
   <div class="page">
-    <div class="title">GÃ¶mÃ¼lÃ¼ DOCX Ã–nizleme: {title}</div>
+    <div class="title">Gömülü DOCX Önizleme: {title}</div>
     {body}
   </div>
 </body>
 </html>"""
         except Exception as e:
-            return self._wrap_html_pre(f"GÃ¶mÃ¼lÃ¼ DOCX Ã¶nizleme hatasÄ±: {e}")
+            return self._wrap_html_pre(f"Gömülü DOCX önizleme hatası: {e}")
 
     def _render_udf_container_summary_html(self, zip_file: zipfile.ZipFile, info: UDFPackageInfo) -> str:
-        """Bilinmeyen UDF kapsayÄ±cÄ±sÄ± iÃ§in Ã¶zet gÃ¶rÃ¼nÃ¼m Ã¼retir."""
+        """Bilinmeyen UDF kapsayıcısı için özet görünüm üretir."""
         names = [name for name in zip_file.namelist() if not name.endswith('/')]
         items = "".join(f"<li>{escape(name)}</li>" for name in names[:40])
         return f"""<!DOCTYPE html>
@@ -967,16 +1088,16 @@ class DocumentSession:
 </head>
 <body>
   <div class="page">
-    <h1>UDF KapsayÄ±cÄ± Ã–nizleme</h1>
+    <h1>UDF Kapsayıcı Önizleme</h1>
     <p>Profil: {escape(info.profile)}</p>
-    <p>GÃ¶vde dosyasÄ± otomatik gÃ¶rselleÅŸtirilemedi. ArÅŸiv iÃ§eriÄŸi:</p>
+    <p>Gövde dosyası otomatik görselleştirilemedi. Arşiv içeriği:</p>
     <ul>{items}</ul>
   </div>
 </body>
 </html>"""
 
     def _render_udf_element(self, element: ET.Element, context: UDFRenderContext) -> str:
-        """UDF dÃ¼ÄŸÃ¼mÃ¼nÃ¼ HTML'e Ã§evirir."""
+        """UDF düğümünü HTML'e çevirir."""
         tag = element.tag
         if tag == "paragraph":
             return self._render_udf_paragraph(element, context)
@@ -989,7 +1110,7 @@ class DocumentSession:
         return ""
 
     def _render_udf_paragraph(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
-        """Paragraf dÃ¼ÄŸÃ¼mÃ¼nÃ¼ HTML'e Ã§evirir."""
+        """Paragraf düğümünü HTML'e çevirir."""
         if paragraph.attrib.get("SplitListContinuation") == "true":
             return self._render_udf_split_list_continuation(paragraph, context)
 
@@ -1136,18 +1257,18 @@ class DocumentSession:
         return self._build_udf_text_style(paragraph)
 
     def _update_udf_list_directive(self, paragraph: ET.Element, context: UDFRenderContext) -> None:
-        """Ã–rnek UDF'lerdeki metinsel liste yÃ¶nlendirmelerini takip eder."""
+        """Örnek UDF'lerdeki metinsel liste yönlendirmelerini takip eder."""
         if paragraph.attrib.get("Numbered") == "true" or paragraph.attrib.get("Bulleted") == "true":
             return
 
         text = self._extract_udf_paragraph_plain_text(paragraph, context.cdata_text).casefold()
         if "madde imlendirme" in text:
             context.pending_list_format = "bullet"
-        elif "alt fÄ±kralandÄ±rma" in text or "alt fikralandirma" in text:
+        elif "alt fıkralandırma" in text or "alt fikralandirma" in text:
             context.pending_list_format = "nested-alpha"
 
     def _extract_udf_paragraph_plain_text(self, paragraph: ET.Element, cdata_text: str) -> str:
-        """ParagrafÄ±n CDATA dilimlerinden sade metnini Ã¼retir."""
+        """Paragrafın CDATA dilimlerinden sade metnini üretir."""
         parts = []
         for child in paragraph.iter():
             if child.tag not in ("content", "space"):
@@ -1156,7 +1277,7 @@ class DocumentSession:
         return "".join(parts).strip()
 
     def _should_render_udf_label_value_row(self, paragraph: ET.Element, context: UDFRenderContext) -> bool:
-        """Etiket/deÄŸer satÄ±rlarÄ±nÄ± iki kolonlu render iÃ§in seÃ§er."""
+        """Etiket/değer satırlarını iki kolonlu render için seçer."""
         return self._classify_udf_paragraph(paragraph, context) == "label_value"
 
     def _classify_udf_paragraph(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
@@ -1195,7 +1316,7 @@ class DocumentSession:
         return "body"
 
     def _render_udf_label_value_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
-        """Hanging + TabSet kullanan etiket/deÄŸer satÄ±rÄ±nÄ± sabit kolonla Ã§izer."""
+        """Hanging + TabSet kullanan etiket/değer satırını sabit kolonla çizer."""
         label_parts = []
         label_text_parts = []
         label_width_parts = []
@@ -1217,8 +1338,8 @@ class DocumentSession:
                 before, after = text.split(":", 1)
                 tab_count_before_colon += before.count(chr(9))
                 label_style = self._build_udf_text_style(child)
-                # Tab karakterlerini boÅŸluÄŸa Ã§evir ama sonundaki boÅŸluklarÄ± (tablarÄ±) silme
-                # BÃ¶ylece altÄ± Ã§izili tablar gÃ¶rÃ¼nmeye devam eder.
+                # Tab karakterlerini boşluğa çevir ama sonundaki boşlukları (tabları) silme
+                # Böylece altı çizili tablar görünmeye devam eder.
                 if child.attrib.get("underline") == "true":
                     label_has_underline = True
                     label_style = self._strip_udf_underline_style(label_style)
@@ -1232,7 +1353,7 @@ class DocumentSession:
                     )
                 
                 has_colon = True
-                # EÄŸer etiketin son parÃ§asÄ± altÄ± Ã§iziliyse iki noktayÄ± da altÄ± Ã§izili yap
+                # Eğer etiketin son parçası altı çiziliyse iki noktayı da altı çizili yap
                 value_text = after
                 if value_text.startswith((" ", "\t")):
                     value_text = value_text.lstrip(" \t")
@@ -1298,7 +1419,7 @@ class DocumentSession:
 
         value_style = self._build_udf_value_cell_style(paragraph)
         label_html = "".join(label_parts)
-        # In many UDFs (including engin Ã¶nder.udf), the label->colon gap is created with a single TAB.
+        # In many UDFs (including engin önder.udf), the label->colon gap is created with a single TAB.
         # Extend the underline to the ":" column whenever at least one TAB exists before the colon.
         leader_mode = label_has_underline and has_colon and tab_count_before_colon >= 1
         if leader_mode:
@@ -1554,10 +1675,10 @@ class DocumentSession:
         # Handle both real Turkish chars and mojibake variants defensively.
         replacements = {
             "ç": "c", "Ç": "C", "Ã§": "c", "Ã‡": "C",
-            "ğ": "g", "Ğ": "G", "ÄŸ": "g", "Ä": "G",
+            "ğ": "g", "Ğ": "G", "ÄŸ": "g", "Äž": "G",
             "ı": "i", "İ": "I", "Ä±": "i", "Ä°": "I",
             "ö": "o", "Ö": "O", "Ã¶": "o", "Ã–": "O",
-            "ş": "s", "Ş": "S", "ÅŸ": "s", "Å": "S",
+            "ş": "s", "Ş": "S", "ÅŸ": "s", "Åž": "S",
             "ü": "u", "Ü": "U", "Ã¼": "u", "Ãœ": "U",
         }
         for source, target in replacements.items():
@@ -1774,7 +1895,7 @@ class DocumentSession:
         )
 
     def _is_udf_structured_colon_row(self, paragraph: ET.Element) -> bool:
-        """Belge metadata satÄ±rlarÄ±nda ':' karakterini kolon ayÄ±rÄ±cÄ± olarak yorumlar."""
+        """Belge metadata satırlarında ':' karakterini kolon ayırıcı olarak yorumlar."""
         if self._safe_float(paragraph.attrib.get("Hanging")) > 0:
             # Not every hanging paragraph is a label/value row. Continuation rows in petitions
             # often contain literal ':' inside values such as "TC:123..." and must stay in the
@@ -1885,7 +2006,7 @@ class DocumentSession:
         return row_text.startswith("\t") or row_text.startswith(" \t")
 
     def _extract_udf_structured_row_text(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
-        """Field dahil tÃ¼m satÄ±r parÃ§alarÄ±nÄ±n sade metnini Ã¼retir."""
+        """Field dahil tüm satır parçalarının sade metnini üretir."""
         return "".join(
             self._extract_udf_row_child_text(child, context)
             for child in paragraph
@@ -1893,7 +2014,7 @@ class DocumentSession:
         )
 
     def _extract_udf_row_child_text(self, child: ET.Element, context: UDFRenderContext) -> str:
-        """Label/value satÄ±rlarÄ±nda content ve field metnini aynÄ± yoldan okur."""
+        """Label/değer satırlarında content ve field metnini aynı yoldan okur."""
         if child.tag == "tab":
             return "\t"
         if child.tag == "field":
@@ -1901,13 +2022,13 @@ class DocumentSession:
         return self._extract_udf_text_slice(context.cdata_text, child)
 
     def _is_udf_repeating_continuation_row(self, paragraph: ET.Element) -> bool:
-        """RepeatingLabel grubundaki etiketsiz devam satÄ±rÄ±nÄ± tanÄ±r."""
+        """RepeatingLabel grubundaki etiketsiz devam satırını tanır."""
         if paragraph.attrib.get("RepeatingLabel") != "true":
             return False
         return not any(child.attrib.get("header") == "true" for child in paragraph)
 
     def _render_udf_table(self, table: ET.Element, context: UDFRenderContext) -> str:
-        """Tablo dÃ¼ÄŸÃ¼mÃ¼nÃ¼ HTML'e Ã§evirir."""
+        """Tablo düğümünü HTML'e çevirir."""
         if self._is_udf_form_like_table(table):
             rendered_form = self._render_udf_form_like_table(table, context)
             if rendered_form:
@@ -2081,23 +2202,39 @@ class DocumentSession:
         headers: list[ET.Element],
         footers: list[ET.Element],
     ) -> float:
-        """Sayfa iÃ§inde ana iÃ§erik iÃ§in yaklaÅŸÄ±k kullanÄ±labilir yÃ¼ksekliÄŸi hesaplar."""
-        height_pt = 891.0
+        """Sayfa içinde ana içerik için yaklaşık kullanılabilir yüksekliği hesaplar."""
+        # Varsayılan A4 (mediaSizeName="1") yüksekliği 841.89 pt (297mm)
+        height_pt = 842.0 
         page_format = root.find("./properties/pageFormat")
         padding_top = self._pt_to_px(14.17)
         padding_bottom = self._pt_to_px(14.17)
 
         if page_format is not None:
+            media_size = page_format.attrib.get("mediaSizeName", "1")
+            # mediaSizeName="1" -> A4, "2" -> US Letter, "3" -> Legal (yaklaşık)
+            if media_size == "1":
+                height_pt = 842.0
+            elif media_size == "2":
+                height_pt = 792.0
+            elif media_size == "3":
+                height_pt = 1008.0
+
             orientation = page_format.attrib.get("paperOrientation", "1")
             if orientation == "0" or orientation == "2":
-                height_pt = 630.0
+                # Yatay (Landscape) çevrimi
+                # A4 yatay: 595 pt yükseklik
+                height_pt = 595.0 if media_size == "1" else height_pt * (595/842)
+
             top = self._safe_float(page_format.attrib.get("topMargin"))
             bottom = self._safe_float(page_format.attrib.get("bottomMargin"))
             padding_top = self._pt_to_px(top) if top > 0 else padding_top
             padding_bottom = self._pt_to_px(bottom) if bottom > 0 else padding_bottom
 
         page_height = self._pt_to_px(height_pt)
-        return max(160.0, page_height - padding_top - padding_bottom)
+        # XML'de belirtilen alt boşluğu (bottomMargin) mutlak sınır olarak kullanıyoruz.
+        # Tarayıcı farkları için 10pt (yaklaşık 13px) güvenli bir görsel tampon payı bırakıyoruz.
+        usable_height = (page_height - padding_top - padding_bottom - self._pt_to_px(10.0))
+        return max(160.0, usable_height)
 
     def _udf_page_flow_height(
         self,
@@ -2105,7 +2242,7 @@ class DocumentSession:
         page_no: int,
         headers: list[ET.Element],
     ) -> float:
-        """GÃ¶vde akÄ±ÅŸÄ± iÃ§in sayfaya gÃ¶re kullanÄ±labilir yaklaÅŸÄ±k yÃ¼ksekliÄŸi dÃ¶ndÃ¼rÃ¼r."""
+        """Gövde akışı için sayfaya göre kullanılabilir yaklaşık yüksekliği döndürür."""
         header_height = sum(
             self._estimate_udf_section_height(section)
             for section in headers
@@ -2115,7 +2252,7 @@ class DocumentSession:
         return max(160.0, base_content_height - header_reserve)
 
     def _estimate_udf_section_height(self, section: ET.Element) -> float:
-        """Header/footer yÃ¼ksekliÄŸini yaklaÅŸÄ±k hesaplar."""
+        """Header/footer yüksekliğini yaklaşık hesaplar."""
         return sum(self._estimate_udf_element_height(child, None) for child in section)
 
     def _estimate_udf_element_height(
@@ -2123,7 +2260,7 @@ class DocumentSession:
         element: ET.Element,
         context: Optional[UDFRenderContext],
     ) -> float:
-        """UDF Ã¶ÄŸesinin yaklaÅŸÄ±k HTML yÃ¼ksekliÄŸini hesaplar."""
+        """UDF öğesinin yaklaşık HTML yüksekliğini hesaplar."""
         if element.tag == "paragraph":
             return self._estimate_udf_paragraph_height(element, context)
         if element.tag == "table":
@@ -2139,7 +2276,7 @@ class DocumentSession:
         paragraph: ET.Element,
         context: Optional[UDFRenderContext],
     ) -> float:
-        """ParagrafÄ±n yaklaÅŸÄ±k satÄ±r yÃ¼ksekliÄŸini hesaplar."""
+        """Paragrafın yaklaşık satır yüksekliğini hesaplar."""
         cdata_text = context.cdata_text if context is not None else ""
         text = self._extract_udf_paragraph_plain_text(paragraph, cdata_text)
         # Keep estimator aligned with renderer: last inline newline is trimmed.
@@ -2161,7 +2298,10 @@ class DocumentSession:
 
         space_above = self._pt_to_px(self._safe_float(paragraph.attrib.get("SpaceAbove")))
         space_below = self._pt_to_px(self._safe_float(paragraph.attrib.get("SpaceBelow")))
-        content_height = max(wrapped_lines * line_height, image_height)
+        
+        # Boş paragraflar (Enter ile oluşturulanlar) en az 1 satır yüksekliği kaplamalıdır
+        effective_lines = max(1, wrapped_lines)
+        content_height = max(effective_lines * line_height, image_height)
         return content_height + space_above + space_below
 
     def _estimate_udf_table_height(
@@ -2169,7 +2309,7 @@ class DocumentSession:
         table: ET.Element,
         context: Optional[UDFRenderContext],
     ) -> float:
-        """Tablo yÃ¼ksekliÄŸini satÄ±r/hÃ¼cre iÃ§eriklerinden yaklaÅŸÄ±k hesaplar."""
+        """Tablo yüksekliğini satır/hücre içeriklerinden yaklaşık hesaplar."""
         rows = table.findall("./row")
         if not rows:
             return 24.0
@@ -2188,7 +2328,7 @@ class DocumentSession:
         return total
 
     def _estimate_udf_image_height(self, image: ET.Element) -> float:
-        """GÃ¶rsel yÃ¼ksekliÄŸini UDF height Ã¶zniteliÄŸinden yaklaÅŸÄ±k hesaplar."""
+        """Görsel yüksekliğini UDF height özniteliğinden yaklaşık hesaplar."""
         height = self._safe_float(image.attrib.get("height"))
         if height > 0:
             return self._pt_to_px(height) + 12.0
@@ -2200,7 +2340,7 @@ class DocumentSession:
         context: UDFRenderContext,
         available_height: float,
     ) -> Optional[tuple[ET.Element, ET.Element]]:
-        """Uzun, tek metinli UDF paragrafÄ±nÄ± sayfa sÄ±nÄ±rÄ±nda iki parÃ§aya bÃ¶ler."""
+        """Uzun, tek metinli UDF paragrafını sayfa sınırında iki parçaya böler."""
         if element.tag != "paragraph":
             return None
         text_children = [
@@ -2272,7 +2412,7 @@ class DocumentSession:
         relative_start: int,
         length: int,
     ) -> ET.Element:
-        """Ã‡ok parÃ§alÄ± paragrafÄ±n content/space aralÄ±ÄŸÄ±nÄ± stil parÃ§alarÄ±nÄ± koruyarak klonlar."""
+        """Çok parçalı paragrafın content/space aralığını stil parçalarını koruyarak klonlar."""
         cloned = ET.Element(paragraph.tag, dict(paragraph.attrib))
         span_start = max(0, relative_start)
         span_end = max(span_start, relative_start + max(0, length))
@@ -2304,7 +2444,7 @@ class DocumentSession:
         relative_start: int,
         length: int,
     ) -> ET.Element:
-        """Tek metin Ã§ocuÄŸuna sahip paragrafÄ±n offset/length aralÄ±ÄŸÄ±nÄ± klonlar."""
+        """Tek metin çocuğuna sahip paragrafın offset/length aralığını klonlar."""
         cloned = ET.Element(paragraph.tag, dict(paragraph.attrib))
         base_start = int(float(text_child.attrib.get("startOffset", "0")))
         cloned_child = ET.Element(text_child.tag, dict(text_child.attrib))
@@ -2314,7 +2454,7 @@ class DocumentSession:
         return cloned
 
     def _find_udf_text_split(self, text: str, max_chars: int) -> int:
-        """Metni kelimeyi bÃ¶lmeden sayfa parÃ§asÄ±na ayÄ±rmak iÃ§in uygun konumu bulur."""
+        """Metni kelimeyi bölmeden sayfa parçasına ayırmak için uygun konumu bulur."""
         max_chars = min(max_chars, len(text))
         preferred = text.rfind(" ", max(0, max_chars - 90), max_chars)
         if preferred < 0:
@@ -2335,20 +2475,25 @@ class DocumentSession:
         return max(0.0, line_height * reserve_lines)
 
     def _estimate_udf_line_height_px(self, paragraph: ET.Element) -> float:
-        """Paragraf iÃ§in yaklaÅŸÄ±k tek satÄ±r yÃ¼ksekliÄŸi."""
+        """Paragraf için yaklaşık tek satır yüksekliği."""
         font_size = self._udf_css_font_size(self._estimate_udf_paragraph_font_size(paragraph))
         return self._pt_to_px(font_size) * self._udf_line_height_multiplier(paragraph)
 
     def _estimate_udf_chars_per_line(self, paragraph: ET.Element) -> int:
-        """Sayfa geniÅŸliÄŸi ve girintiye gÃ¶re yaklaÅŸÄ±k satÄ±r karakter kapasitesi."""
-        left_indent = self._safe_float(paragraph.attrib.get("LeftIndent"))
-        right_indent = self._safe_float(paragraph.attrib.get("RightIndent"))
-        hanging = self._safe_float(paragraph.attrib.get("Hanging"))
-        indent_penalty = (left_indent + right_indent + max(0.0, hanging - 180.0)) / 3.0
+        """Sayfa genişliği ve girintiye göre yaklaşık satır karakter kapasitesi."""
+        left_indent = self._safe_float(paragraph.attrib.get("LeftIndent", "0.0"))
+        right_indent = self._safe_float(paragraph.attrib.get("RightIndent", "0.0"))
+        hanging = self._safe_float(paragraph.attrib.get("Hanging", "0.0"))
+        
+        # Ortalama karakter genişliği (12pt için ~5pt). 
+        # Girintiler ne kadar fazlaysa karakter sayısı o kadar azalmalı.
+        indent_penalty = (left_indent + right_indent + abs(hanging)) / 5.0
+        
         font_size = max(6.0, self._estimate_udf_paragraph_font_size(paragraph))
         font_scale = 12.0 / font_size
-        base_chars = 92.0 * font_scale
-        return max(28, int(base_chars - indent_penalty))
+        base_chars = 90.0 * font_scale # Biraz daha muhafazakar (92->90)
+        
+        return max(20, int(base_chars - indent_penalty))
 
     def _estimate_udf_paragraph_font_size(self, paragraph: ET.Element) -> float:
         """Use child content font sizes when paragraph-level size is absent."""
@@ -2372,7 +2517,7 @@ class DocumentSession:
         context: UDFRenderContext,
         trim_trailing_newline: bool = False,
     ) -> str:
-        """SatÄ±r iÃ§i UDF dÃ¼ÄŸÃ¼mlerini HTML'e Ã§evirir."""
+        """Satır içi UDF düğümlerini HTML'e çevirir."""
         tag = element.tag
         if tag in ("content", "space"):
             text = self._extract_udf_text_slice(context.cdata_text, element)
@@ -2393,7 +2538,7 @@ class DocumentSession:
         return ""
 
     def _render_udf_image(self, element: ET.Element, context: UDFRenderContext, inline: bool = False) -> str:
-        """Base64 UDF gÃ¶rselini HTML img olarak dÃ¶ndÃ¼rÃ¼r."""
+        """Base64 UDF görselini HTML img olarak döndürür."""
         image_data = (element.attrib.get("imageData") or "").strip()
         if not image_data:
             image_ref = (
@@ -2431,7 +2576,7 @@ class DocumentSession:
         context: UDFRenderContext,
         trim_trailing_newline: bool = False,
     ) -> str:
-        """Field dÃ¼ÄŸÃ¼mÃ¼nÃ¼ metin/stil kaybÄ± olmadan HTML'e Ã§evirir."""
+        """Field düğümünü metin/stil kaybı olmadan HTML'e çevirir."""
         text = self._extract_udf_field_text(element, context.cdata_text)
         if trim_trailing_newline:
             text = self._trim_single_trailing_newline(text)
@@ -2442,11 +2587,8 @@ class DocumentSession:
         return rendered.replace("<span ", '<span class="udf-field" ', 1) if rendered.startswith("<span ") else rendered
 
     def _render_udf_tab(self, element: ET.Element) -> str:
-        """UDF sekmesini yaklaÅŸÄ±k geniÅŸlikte HTML boÅŸluÄŸuna Ã§evirir."""
-        tabset = (element.attrib.get("TabSet") or "").strip()
-        width_px = self._udf_tab_width_px(tabset)
-        style = self._build_udf_text_style(element)
-        return f'<span class="udf-tab" style="display:inline-block;width:{width_px:.0f}px;{style}"></span>'
+        """UDF sekmesini yaklaşık genişlikte HTML boşluğuna çevirir."""
+        return '<span class="udf-tab"> </span>'
 
     def _trim_single_trailing_newline(self, text: str) -> str:
         """Trim one trailing LF emitted by UDF editor so paragraph margins don't double-space."""
@@ -2458,33 +2600,21 @@ class DocumentSession:
             return text[:-1]
         return text
 
-    def _udf_tab_width_px(self, tabset: Optional[str] = None) -> float:
-        """Use one consistent pixel width for literal TAB and <tab> nodes."""
-        width_px = self._pt_to_px(36.0)
-        if tabset:
-            first_stop = self._first_udf_tab_stop(tabset)
-            if first_stop > 0:
-                width_px = max(width_px, self._pt_to_px(first_stop))
-        return max(width_px, self._pt_to_px(18.0))
-
     def _render_udf_text_with_tabs(self, text: str, style: str, tabset: Optional[str] = None) -> str:
         """Render literal tab characters with deterministic widths."""
         if "\t" not in text:
             return f'<span style="{style}">{escape(text)}</span>'
-        width_px = self._udf_tab_width_px(tabset)
         parts = text.split("\t")
-        html_parts = []
-        for idx, chunk in enumerate(parts):
-            if chunk:
-                html_parts.append(f'<span style="{style}">{escape(chunk)}</span>')
-            if idx < len(parts) - 1:
-                html_parts.append(f'<span class="udf-tab" style="display:inline-block;width:{width_px:.0f}px;{style}"></span>')
-        if not html_parts:
-            return f'<span style="{style}"></span>'
-        return "".join(html_parts)
+        res = ""
+        for i, part in enumerate(parts):
+            if i > 0:
+                # Sekme karakterini alt çizgiyi ve genişliği koruyacak şekilde ekle
+                res += '<span class="udf-tab">&nbsp;</span>'
+            res += escape(part)
+        return f'<span style="{style}">{res}</span>'
 
     def _extract_udf_text_slice(self, cdata_text: str, element: ET.Element) -> str:
-        """startOffset/length ile CDATA iÃ§inden metin parÃ§asÄ± Ã§Ä±karÄ±r."""
+        """startOffset/length ile CDATA içinden metin parçası çıkarır."""
         try:
             start = int(float(element.attrib.get("startOffset", "0")))
             length = int(float(element.attrib.get("length", "0")))
@@ -2497,15 +2627,15 @@ class DocumentSession:
                 return " "
             return ""
 
-        # CDATA iÃ§inden tam kesit al (startOffset/length codepoint bazlÄ±dÄ±r).
+        # CDATA içinden tam kesit al (startOffset/length codepoint bazlıdır).
         text = cdata_text[start:start + length]
 
-        # EÄŸer space etiketi boÅŸ gelmiÅŸse ama length > 0 ise, ham metindeki karakterleri koru
+        # Eğer space etiketi boş gelmişse ama length > 0 ise, ham metindeki karakterleri koru
         if element.tag == "space" and not text:
             return " " * length
 
-        # udf-cli davranÄ±ÅŸÄ±: boÅŸ paragraf placeholder'Ä± ve image placeholder'Ä±nÄ± metinden filtrele.
-        # (GÃ¶rseli <image> node'u zaten ayrÄ±ca Ã§iziyoruz.)
+        # udf-cli davranışı: boş paragraf placeholder'ını ve image placeholder'ını metinden filtrele.
+        # (Görseli <image> node'u zaten ayrıca çiziyoruz.)
         if text:
             text = text.replace("\u200B", "").replace("\uFFFC", "")
 
@@ -2529,7 +2659,7 @@ class DocumentSession:
             return text
 
     def _extract_udf_field_text(self, element: ET.Element, cdata_text: str) -> str:
-        """Field iÃ§eriÄŸini Ã¶nce offset/length, sonra attribute/text fallback ile bulur."""
+        """Field içeriğini önce offset/length, sonra attribute/text fallback ile bulur."""
         text = self._extract_udf_text_slice(cdata_text, element)
         if text:
             return text
@@ -2546,7 +2676,7 @@ class DocumentSession:
         return ""
 
     def _build_udf_block_style(self, element: ET.Element) -> str:
-        """Paragraf seviyesindeki CSS stilini Ã¼retir."""
+        """Paragraf seviyesindeki CSS stilini üretir."""
         alignment_map = {
             "0": "left",
             "1": "center",
@@ -2614,8 +2744,8 @@ class DocumentSession:
         return ";".join(styles)
 
     def _default_udf_line_height(self, element: ET.Element) -> float:
-        """UDF paragraflarÄ± iÃ§in baÄŸlama gÃ¶re varsayÄ±lan satÄ±r yÃ¼ksekliÄŸi."""
-        return 1.12
+        """UDF paragrafları için bağlama göre varsayılan satır yüksekliği."""
+        return 1.13 # Tarayıcı render motoruyla tam uyumlu çarpan
 
     def _udf_should_use_child_alignment(self, paragraph: ET.Element) -> bool:
         """Use inline alignment for petition title lines positioned with tabs."""
@@ -2658,7 +2788,7 @@ class DocumentSession:
         return max(0.75, min(raw, 3.0))
 
     def _paragraph_all_bold(self, paragraph: ET.Element) -> bool:
-        """Paragraftaki gÃ¶rÃ¼nÃ¼r iÃ§eriklerin tamamÄ± kalÄ±n mÄ±?"""
+        """Paragraftaki görünür içeriklerin tamamı kalın mı?"""
         visible = [
             child for child in paragraph
             if child.tag in ("content", "field") and self._safe_float(child.attrib.get("length", "0")) > 0
@@ -2673,7 +2803,7 @@ class DocumentSession:
         label_text: str = "",
         tab_count: int = 0,
     ) -> str:
-        """Etiket/deÄŸer satÄ±rÄ± iÃ§in grid tabanlÄ± blok stilini Ã¼retir."""
+        """Etiket/değer satırı için grid tabanlı blok stilini üretir."""
         styles = [
             "display:grid",
             f"grid-template-columns:{self._udf_label_column_width_px(element, label_text, tab_count):.0f}px 12px minmax(0, 1fr)",
@@ -2709,7 +2839,7 @@ class DocumentSession:
         return ";".join(styles)
 
     def _build_udf_label_cell_style(self, element: ET.Element) -> str:
-        """Etiket ve iki noktayÄ± sabit kolon iÃ§inde hizalar."""
+        """Etiket ve iki noktayı sabit kolon içinde hizalar."""
         return (
             "box-sizing:border-box;"
             "white-space:nowrap;"
@@ -2717,7 +2847,7 @@ class DocumentSession:
         )
 
     def _build_udf_value_cell_style(self, element: ET.Element) -> str:
-        """DeÄŸer kolonunun sarma davranÄ±ÅŸÄ±nÄ± Ã¼retir."""
+        """Değer kolonunun sarma davranışını üretir."""
         return "min-width:0;white-space:pre-wrap;word-break:normal;overflow-wrap:normal"
 
     def _build_udf_colon_cell_style(self, element: ET.Element) -> str:
@@ -2730,7 +2860,7 @@ class DocumentSession:
         label_text: str = "",
         tab_count: int = 0,
     ) -> float:
-        """UDF Hanging + ilk TabSet duraÄŸÄ±ndan etiket kolon geniÅŸliÄŸini tahmin eder."""
+        """UDF Hanging + ilk TabSet durağından etiket kolon genişliğini tahmin eder."""
         hanging_px = self._pt_to_px(self._safe_float(element.attrib.get("Hanging")))
         has_tabset = bool((element.attrib.get("TabSet") or "").strip())
         tab_px = self._pt_to_px(self._udf_label_tab_stop_width_pt(element.attrib.get("TabSet")))
@@ -2780,7 +2910,7 @@ class DocumentSession:
         return max(self._pt_to_px(103.0), label_px)
 
     def _first_udf_tab_stop(self, tabset: Optional[str]) -> float:
-        """TabSet iÃ§indeki ilk tab duraÄŸÄ±nÄ± point olarak dÃ¶ndÃ¼rÃ¼r."""
+        """TabSet içindeki ilk tab durağını point olarak döndürür."""
         if not tabset:
             return 0.0
         try:
@@ -2789,7 +2919,7 @@ class DocumentSession:
             return 0.0
 
     def _udf_paragraph_has_leading_label(self, paragraph: ET.Element) -> bool:
-        """AsÄ±lÄ± girintiyi yalnÄ±zca etiketli ilk satÄ±rlarda negatif uygular."""
+        """Asılı girintiyi yalnızca etiketli ilk satırlarda negatif uygular."""
         if paragraph.attrib.get("RepeatingLabel") == "true":
             for child in paragraph:
                 if child.attrib.get("header") == "true":
@@ -2809,7 +2939,7 @@ class DocumentSession:
         return False
 
     def _build_udf_text_style(self, element: ET.Element) -> str:
-        """SatÄ±r iÃ§i CSS stilini Ã¼retir."""
+        """Satır içi CSS stilini üretir."""
         styles = []
         text_decorations: list[str] = []
         family = element.attrib.get("family")
@@ -2841,33 +2971,33 @@ class DocumentSession:
         return ";".join(styles)
 
     def _udf_css_font_size(self, size_pt: float) -> float:
-        """UDF editÃ¶r font Ã¶lÃ§Ã¼sÃ¼nÃ¼ WebEngine CSS point Ã¶lÃ§Ã¼sÃ¼ne yaklaÅŸtÄ±rÄ±r."""
+        """UDF editör font ölçüsünü WebEngine CSS point ölçüsüne yaklaştırır."""
         if size_pt <= 0:
             return 0.0
         return max(1.0, size_pt * self.UDF_FONT_SCALE)
 
     def _read_safe_text(self) -> str:
         """
-        DosyayÄ± farklÄ± kodlamalarla okumayÄ± dener. 
-        Ä°kili veri tespit ederse Ã¶zel bir hata mesajÄ± dÃ¶ner.
+        Dosyayı farklı kodlamalarla okumayı dener. 
+        İkili veri tespit ederse özel bir hata mesajı döner.
         """
         if not os.path.exists(self.file_path):
-            return "Dosya bulunamadÄ±."
+            return "Dosya bulunamadı."
 
-        # 1. Ä°lk olarak ikili veri kontrolÃ¼ (Binary Check)
+        # 1. İlk olarak ikili veri kontrolü (Binary Check)
         try:
             with open(self.file_path, 'rb') as f:
                 chunk = f.read(4096)
-                # Null byte veya yoÄŸun non-printable karakter varsa binary sayalÄ±m
-                # ASN.1 imzalar iÃ§in 0x30 0x82 kontrolÃ¼ gibi spesifik kontroller de eklenebilir
+                # Null byte veya yoğun non-printable karakter varsa binary sayalım
+                # ASN.1 imzalar için 0x30 0x82 kontrolü gibi spesifik kontroller de eklenebilir
                 if b'\x00' in chunk:
                     return "Error: Binary Content (Null bytes detected)"
                 
-                # Basit bir oran kontrolÃ¼: printable olmayan karakterlerin oranÄ±
+                # Basit bir oran kontrolü: printable olmayan karakterlerin oranı
                 text_chars = bytearray({7, 8, 9, 10, 12, 13, 27} | set(range(0x20, 0x100)))
                 non_printable = [b for b in chunk if b not in text_chars]
                 if len(non_printable) > len(chunk) * 0.3:
-                     # EÄŸer Ã§ok fazla non-printable varsa ve PDF/GÃ¶rsel deÄŸilse binary diyelim
+                     # Eğer çok fazla non-printable varsa ve PDF/Görsel değilse binary diyelim
                      return "Error: Binary Content (High non-printable density)"
         except Exception:
             pass
@@ -2882,43 +3012,43 @@ class DocumentSession:
             except (UnicodeDecodeError, MemoryError):
                 continue
             except Exception as e:
-                return f"Okuma HatasÄ± ({enc}): {str(e)}"
+                return f"Okuma Hatası ({enc}): {str(e)}"
         
-        # 3. Son Ã§are: HatalarÄ± deÄŸiÅŸtir (replace)
+        # 3. Son çare: Hataları değiştir (replace)
         try:
             with open(self.file_path, 'r', encoding='utf-8', errors='replace') as f:
                 return f.read()
         except Exception as e:
-            return f"Okuma HatasÄ± (Fallback): {str(e)}"
+            return f"Okuma Hatası (Fallback): {str(e)}"
 
     def _detect_signature_format(self, data: bytes) -> str:
-        """Ä°mza dosyasÄ±nÄ±n muhtemel formatÄ±nÄ± tahmin eder."""
+        """İmza dosyasının muhtemel formatını tahmin eder."""
         if not data:
-            return "BoÅŸ dosya"
+            return "Boş dosya"
         if data.startswith(b"-----BEGIN"):
             return "PEM"
         if len(data) >= 2 and data[0] == 0x30 and data[1] in (0x80, 0x81, 0x82, 0x83, 0x84):
             return "ASN.1 DER / CMS"
         if data.startswith(b"PK\x03\x04"):
-            return "ZIP kapsayÄ±cÄ±"
+            return "ZIP kapsayıcı"
         return "Binary imza/veri"
 
     def _detect_udf_format(self, data: bytes) -> str:
-        """UDF dosyasÄ±nÄ±n muhtemel iÃ§eriÄŸini tahmin eder."""
+        """UDF dosyasının muhtemel içeriğini tahmin eder."""
         if not data:
-            return "BoÅŸ dosya"
+            return "Boş dosya"
         if data.startswith(b"%PDF"):
-            return "PDF iÃ§erik"
+            return "PDF içerik"
         if data.startswith(b"PK\x03\x04"):
-            return "ZIP / OOXML kapsayÄ±cÄ±"
+            return "ZIP / OOXML kapsayıcı"
         if data.startswith(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"):
-            return "OLE bileÅŸik belge"
+            return "OLE bileşik belge"
         if data.startswith(b"<?xml") or data.lstrip().startswith(b"<"):
             return "XML benzeri metin"
-        return "Binary UDF iÃ§erik"
+        return "Binary UDF içerik"
 
     def _parse_udf_content_xml(self, content: str) -> tuple[Optional[ET.Element], str, str]:
-        """content.xml'i Ã¶nce normal, gerekirse UDF'ye Ã¶zgÃ¼ toleransla ayrÄ±ÅŸtÄ±rÄ±r."""
+        """content.xml'i önce normal, gerekirse UDF'ye özgü toleransla ayrıştırır."""
         cdata_text = self._extract_udf_cdata_from_xml(content)
         try:
             root = ET.fromstring(content)
@@ -2929,14 +3059,14 @@ class DocumentSession:
                 try:
                     root = ET.fromstring(sanitized)
                     warning = (
-                        "UDF XML ayrÄ±ÅŸtÄ±rma uyarÄ±sÄ±: content.xml standart XML deÄŸildi; "
-                        "gÃ¶rÃ¼ntÃ¼leme iÃ§in gÃ¼venli biÃ§imde temizlendi."
+                        "UDF XML ayrıştırma uyarısı: content.xml standart XML değildi; "
+                        "görüntüleme için güvenli biçimde temizlendi."
                     )
                     return root, cdata_text or self._extract_content_cdata(root), warning
                 except Exception:
                     pass
 
-            warning = f"UDF XML ayrÄ±ÅŸtÄ±rma uyarÄ±sÄ±: {first_error}"
+            warning = f"UDF XML ayrıştırma uyarısı: {first_error}"
             return None, cdata_text, warning
 
     def _rtf_to_html(self, rtf_text: str) -> str:
@@ -3725,8 +3855,8 @@ class DocumentSession:
         )
 
         return (
-            f"width:{self._pt_to_px(width_pt):.0f}px;"
-            f"min-height:{self._pt_to_px(min_height_pt):.0f}px;"
+            f"width:210mm;"
+            f"height:297mm;"
             f"padding:{padding[0]}px {padding[1]}px {padding[2]}px {padding[3]}px;"
         )
 
@@ -4174,10 +4304,10 @@ class DocumentSession:
     
     @property
     def tab_title(self) -> str:
-        """Sekme baÅŸlÄ±ÄŸÄ±."""
+        """Sekme başlığı."""
         if self.package.package_type == "udf":
             return self.file_name
         if self.attachment == self.package.main_document:
-            return "Ãœst YazÄ±"
+            return "Üst Yazı"
         return f"Ek: {self.file_name}"
 
