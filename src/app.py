@@ -30,6 +30,7 @@ from .utils.file_utils import get_mime_category, is_udf_like_zip
 from .utils.settings import SettingsManager
 from .utils.lucide_icons import get_icon
 from .utils.paths import assets_dir
+from PySide6.QtWidgets import QTabWidget, QTabBar
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -58,24 +59,23 @@ QMainWindow {
 
 QToolButton {
     background: #FFFFFF;
-    border: 1px solid #E2E8F0;
+    border: 1px solid #BFDBFE; /* Light Blue border */
     border-radius: 6px;
     padding: 8px 18px;
-    color: #334155;
+    color: #2563EB; /* Blue text */
     font-size: 11px;
     font-weight: 600;
     margin: 3px;
 }
 
 QToolButton:hover {
-    background-color: #F8FAFC;
-    border-color: #CBD5E1;
-    color: #0F172A;
+    background-color: #EFF6FF; /* Very Light Blue */
+    border-color: #2563EB;
 }
 
 QToolButton:pressed {
-    background-color: #F1F5F9;
-    border-color: #94A3B8;
+    background-color: #DBEAFE;
+    border-color: #1D4ED8;
 }
 
 QToolButton:disabled {
@@ -85,14 +85,14 @@ QToolButton:disabled {
 }
 
 #toolbar_folder_open {
-    background-color: #0F172A; /* Slate 900 */
-    border-color: #0F172A;
+    background-color: #2563EB;
+    border-color: #2563EB;
     color: #FFFFFF;
 }
 
 #toolbar_folder_open:hover {
-    background-color: #1E293B;
-    border-color: #1E293B;
+    background-color: #1D4ED8;
+    border-color: #1D4ED8;
 }
 
 #searchInput {
@@ -217,8 +217,9 @@ QTabBar::tab {
     background: #E2E8F0;
     border: 1px solid #CBD5E1;
     border-bottom: none;
-    padding: 10px 20px;
-    padding-right: 15px; /* Manuel buton için yer açıyoruz */
+    padding: 0px 20px;
+    padding-right: 15px; 
+    height: 42px; /* Butonlarla aynı boyuta getirildi */
     margin-top: 4px;
     margin-right: 4px;
     border-top-left-radius: 8px;
@@ -236,7 +237,8 @@ QTabBar::tab:selected {
     border-left: 1px solid #E2E8F0;
     border-right: 1px solid #E2E8F0;
     border-bottom: none;
-    padding-bottom: 12px;
+    border-top-left-radius: 0px;  /* Mavi çizgi yuvarlaması kaldırıldı */
+    border-top-right-radius: 0px;
     margin-top: 1px;
 }
 
@@ -418,12 +420,11 @@ class EypPortApp(QMainWindow):
             else:
                 self.resize(w, h)
         
-        # Uygulama ikonu
-        icon_path = str(assets_dir() / "app_icon.png")
-        if os.path.exists(icon_path):
-            self.setWindowIcon(QIcon(icon_path))
-        else:
-            self.setWindowIcon(get_icon("file-text", "#1565C0", 32))
+        # Uygulama İkonu (Görev çubuğunda büyük görünmesi için kırpılmış versiyonu kullanıyoruz)
+        icon_path = str(assets_dir() / "app_icon_system.png")
+        if not os.path.exists(icon_path):
+             icon_path = str(assets_dir() / "app_icon.png") # Fallback
+        self.setWindowIcon(QIcon(icon_path))
     
     def _setup_ui(self):
         """UI bileşenlerini oluşturur ve düzenler."""
@@ -444,7 +445,7 @@ class EypPortApp(QMainWindow):
         # --- SOL TARAF: [Butonlar + Veri Paneli] ---
         left_side = QWidget()
         left_side.setObjectName("leftSideContainer")
-        left_side.setFixedWidth(480) # Sıkışmayı önlemek için 480px yapıldı
+        left_side.setFixedWidth(480)
         
         left_v_layout = QVBoxLayout(left_side)
         left_v_layout.setContentsMargins(0, 0, 0, 0)
@@ -460,7 +461,7 @@ class EypPortApp(QMainWindow):
         
         content_layout.addWidget(left_side)
         
-        # --- SAĞ TARAF: [Belge Görüntüleyici] ---
+        # --- SAĞ TARAF: [Tekli Belge Görüntüleyici] ---
         right_side = QWidget()
         right_layout = QVBoxLayout(right_side)
         right_layout.setContentsMargins(0, 0, 0, 0)
@@ -471,11 +472,9 @@ class EypPortApp(QMainWindow):
         
         right_layout.addWidget(self.welcome_panel)
         right_layout.addWidget(self.viewer_panel)
-        
         self.viewer_panel.setVisible(False)
         
-        content_layout.addWidget(right_side, 1) # Sağ taraf esnek
-        
+        content_layout.addWidget(right_side, 1)
         main_layout.addWidget(content_widget, 1)
         
         # ═══ STATUS BAR (ALT) ═══
@@ -485,7 +484,7 @@ class EypPortApp(QMainWindow):
         # Başlangıç durumu
         self.toolbar.set_export_enabled(False)
         self.toolbar.set_print_enabled(False)
-    
+        
     def _connect_signals(self):
         """Sinyal/slot bağlantıları."""
         # Toolbar
@@ -508,6 +507,17 @@ class EypPortApp(QMainWindow):
         # Viewer zoom ve paket değişimi geri bildirimi
         self.viewer_panel.zoom_changed.connect(self.status_bar.set_zoom)
         self.viewer_panel.package_focus_changed.connect(self._on_active_package_changed)
+
+    def _update_window_and_status(self, package: EYPPackage):
+        """Pencere başlığını ve durum çubuğunu pakete göre günceller."""
+        version_suffix = f" [EYP {package.metadata.version}]" if package.metadata.version else ""
+        self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
+        
+        status_text = package.signature_status
+        if "Doğrulandı" in status_text or "Verified" in status_text or package.is_valid:
+            self.status_bar.set_signature_status(f"[OK] {status_text}", True)
+        else:
+            self.status_bar.set_signature_status(status_text, False)
     
     def _apply_stylesheet(self):
         """QSS stilini uygular."""
@@ -522,8 +532,6 @@ class EypPortApp(QMainWindow):
         QShortcut(QKeySequence("Ctrl+P"), self, self._print_current)
         # Ctrl+E: Dışa aktar
         QShortcut(QKeySequence("Ctrl+E"), self, self._export_all)
-        # Ctrl+W: Aktif sekmeyi kapat
-        QShortcut(QKeySequence("Ctrl+W"), self, self._close_current_tab)
         # F11: Tam ekran
         QShortcut(QKeySequence("F11"), self, self._toggle_fullscreen)
     
@@ -537,9 +545,13 @@ class EypPortApp(QMainWindow):
         
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "EYP / KEP Paketi Aç",
+            "Dosya Aç",
             last_dir,
-            "Paketler (*.eyp *.zip *.eml *.imz);;UDF Belgeleri (*.udf *.zip);;XML / Rels (*.xml *.rels);;Tüm Dosyalar (*.*)"
+            "Tüm Desteklenenler (*.eyp *.udf *.eml *.zip *.imz);;"
+            "EYP Paketleri (*.eyp *.zip);;"
+            "UDF Belgeleri (*.udf *.zip);;"
+            "e-Posta / KEP (*.eml);;"
+            "Tüm Dosyalar (*.*)"
         )
         
         if file_path:
@@ -596,54 +608,50 @@ class EypPortApp(QMainWindow):
                 package_type="udf",
                 main_document=attachment,
                 all_files=[attachment],
-                is_valid=True,
-                signature_status="Tek UDF dosyası",
-                total_size_bytes=attachment.size_bytes,
-                attachment_count=1,
             )
-            package.metadata.version = ""
-            package.metadata.subject = "Tek UDF belgesi"
-
-            self._current_package = package
+            
             self._settings.add_recent_file(file_path)
-            self._open_udf_package_as_tab(package)
+            self._update_ui_for_package(package)
         except FileNotFoundError as e:
             self._show_error("Dosya Bulunamadı", str(e))
         except Exception as e:
             self._show_error("UDF Açma Hatası", str(e))
 
-    def _open_udf_package_as_tab(self, package: EYPPackage):
-        """Tek UDF dosyasını mevcut sekmeleri kapatmadan yeni sekme olarak açar."""
+    def _update_ui_for_package(self, package: EYPPackage):
+        """Paket verisi ile tüm UI bileşenlerini günceller."""
+        self._current_package = package
+        
         version_suffix = f" [EYP {package.metadata.version}]" if package.metadata.version else ""
         self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
-
+        
         self.metadata_panel.update_data(package)
         self.welcome_panel.setVisible(False)
         self.viewer_panel.setVisible(True)
-
+        
         if package.main_document:
             self.viewer_panel.open_document(package.main_document, package)
-
+            
         self.toolbar.set_export_enabled(True)
         self.toolbar.set_print_enabled(True)
-        self.status_bar.set_signature_status(f"[OK] {package.signature_status}", True)
-    
+        
+        status_text = package.signature_status
+        if "Doğrulandı" in status_text or "Verified" in status_text or package.is_valid:
+            self.status_bar.set_signature_status(f"[OK] {status_text}", True)
+        else:
+            self.status_bar.set_signature_status(status_text, False)
+
     def _open_package(self, file_path: str):
         """EYP paketini açar ve UI'ı günceller."""
         try:
-            # Durum güncelle
             self.status_bar.set_signature_status("Paket açılıyor...", None)
             QApplication.processEvents()
             
-            # Paketi aç
             package = self._handler.open_package(file_path)
-            self._current_package = package
-            
-            # Son dosyalara ekle
             self._settings.add_recent_file(file_path)
-            
-            # UI güncelle
             self._update_ui_for_package(package)
+            
+        except Exception as e:
+            self._show_error("Paket Açma Hatası", str(e))
             
         except FileNotFoundError as e:
             self._show_error("Dosya Bulunamadı", str(e))
@@ -652,56 +660,51 @@ class EypPortApp(QMainWindow):
         except Exception as e:
             self._show_error("Paket Açma Hatası", str(e))
     
-    def _update_ui_for_package(self, package: EYPPackage):
-        """Paket verisi ile tüm UI bileşenlerini günceller."""
-        # Pencere başlığı (Dosya Adı + EYP Versiyonu)
-        version_suffix = f" [EYP {package.metadata.version}]" if package.metadata.version else ""
-        self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
-        
-        # Metadata paneli
-        self.metadata_panel.update_data(package)
-        
-        self.welcome_panel.setVisible(False)
-        self.viewer_panel.setVisible(True)
-        
-        # Ana belgeyi otomatik aç
-        if package.main_document:
-            self.viewer_panel.open_document(package.main_document, package)
-        
-        # Toolbar butonları aktif
-        self.toolbar.set_export_enabled(True)
-        self.toolbar.set_print_enabled(True)
-        
-        # Status bar güncelle
-        status_text = package.signature_status
-        is_valid = package.is_valid
-        
-        if "Doğrulandı" in status_text or "Verified" in status_text:
-            display_text = f"[OK] {status_text}"
-            self.status_bar.set_signature_status(display_text, True)
-        elif package.is_valid:
-            self.status_bar.set_signature_status(f"[OK] {status_text}", True)
-        else:
-            self.status_bar.set_signature_status(status_text, False)
-            
-    def _on_active_package_changed(self, package: Optional[EYPPackage]):
-        """Aktif sekme değiştiğinde yan paneli günceller."""
-        self._current_package = package
-        if package:
-            self.metadata_panel.update_data(package)
-        else:
-            # Tüm sekmeler kapandıysa welcome göster
-            self.viewer_panel.setVisible(False)
-            self.welcome_panel.setVisible(True)
-    
     def _on_file_selected(self, attachment: EYPAttachment):
         """Metadata panelinden dosya seçildiğinde."""
-        if self._current_package:
-            # Welcome'ı gizle
-            self.welcome_panel.setVisible(False)
-            self.viewer_panel.setVisible(True)
+        # Not: EYP açma mantığı artık FileTree içinde "Expand" (Açılma) şeklinde olacak.
+        # Burada sadece belge görüntüleme yapılır.
+        self.welcome_panel.setVisible(False)
+        self.viewer_panel.setVisible(True)
+        self.viewer_panel.open_document(attachment, self._current_package)
             
-            self.viewer_panel.open_document(attachment, self._current_package)
+    def _on_zoom_changed(self, value: int):
+        self.viewer_panel.set_zoom(value)
+
+    def _on_active_package_changed(self, package: Optional[EYPPackage]):
+        # Ana paket değiştiğinde window title güncellenebilir
+        pass
+
+    def _export_all(self):
+        if not self._current_package: return
+        output_dir = QFileDialog.getExistingDirectory(self, "Dışa Aktarma Dizini Seçin")
+        if output_dir:
+            count = self._exporter.export_all(self._current_package, output_dir)
+            QMessageBox.information(self, "Dışa Aktarma", f"{count} dosya başarıyla aktarıldı.")
+
+    def _print_current(self):
+        session = self.viewer_panel.get_current_session()
+        if not session:
+            QMessageBox.warning(self, "Yazdırma", "Yazdırılabilir belge bulunamadı.")
+            return
+            
+        from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+        self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
+        self._current_qprinter.setDocName(session.file_name)
+        
+        dialog = QPrintDialog(self._current_qprinter, self)
+        if dialog.exec() == QPrintDialog.DialogCode.Accepted:
+            doc_tab = viewer.tab_widget.currentWidget()
+            if hasattr(doc_tab, 'page'):
+                 doc_tab.page().print(self._current_qprinter, lambda ok: self.status_bar.set_signature_status("Yazdırma tamamlandı.", True) if ok else None)
+            elif hasattr(doc_tab, 'print_'):
+                 doc_tab.print_(self._current_qprinter)
+                 self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
+                 
+    def _on_active_package_changed(self, package: Optional[EYPPackage]):
+        # Sekmeli yapıda viewer_panel focus değişimi direkt tetiklenmez, 
+        # biz tab_changed üzerinden yönetiyoruz.
+        pass
     
     # ═══════════════════════════════════════════════════════════
     # DIŞA AKTARMA VE YAZDIRMA

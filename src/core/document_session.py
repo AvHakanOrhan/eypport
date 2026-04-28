@@ -383,6 +383,305 @@ class DocumentSession:
 
         return "\n".join(lines)
 
+    def _wrap_html_pre(self, content: str) -> str:
+        """Metni <pre> içinde HTML olarak sarmalar."""
+        return f"""
+        <html>
+        <body style="font-family: monospace; padding: 20px; background-color: #ffffff; color: #1e293b;">
+            <pre style="white-space: pre-wrap; font-size: 13px; line-height: 1.5;">{escape(content)}</pre>
+        </body>
+        </html>
+        """
+
+    def get_signature_html(self) -> str:
+        """İmza dosyasını şık bir HTML kartı olarak döndürür."""
+        if not self.is_signature:
+            return ""
+
+        if not os.path.exists(self.file_path):
+            return self._wrap_html_pre("İmza dosyası bulunamadı.")
+
+        try:
+            with open(self.file_path, 'rb') as f:
+                data = f.read()
+        except Exception as e:
+            return self._wrap_html_pre(f"İmza dosyası okunamadı: {e}")
+
+        info = self._extract_signature_info(data)
+        
+        # Eğer bilgi çıkarılamadıysa hex dump'a dön
+        if not info.get("signer") and not info.get("issuer"):
+            return self._wrap_html_pre(self.get_signature_content())
+
+        # HTML Şablonu
+        signer = info.get("signer") or "Belirlenemedi"
+        issuer = info.get("issuer") or "Belirlenemedi"
+        org = info.get("org") or "Bilgi Yok"
+        unit = info.get("unit") or ""
+        title_val = info.get("title") or ""
+        serial = info.get("serial") or ""
+        email_val = info.get("email") or ""
+        date = info.get("date") or "Bilgi Yok"
+        
+        # Ek bilgileri birleştir
+        extra_info = []
+        if unit: extra_info.append(f"<b>Birim:</b> {escape(unit)}")
+        if title_val: extra_info.append(f"<b>Unvan:</b> {escape(title_val)}")
+        if serial: extra_info.append(f"<b>Seri No / TC:</b> {escape(serial)}")
+        if email_val: extra_info.append(f"<b>E-Posta:</b> {escape(email_val)}")
+        if info.get("desc"): extra_info.append(f"<b>Açıklama:</b> {escape(info['desc'])}")
+        
+        # Lokasyon
+        loc_parts = []
+        if info.get("city"): loc_parts.append(info["city"])
+        if info.get("state"): loc_parts.append(info["state"])
+        if info.get("country"): loc_parts.append(info["country"])
+        if loc_parts: extra_info.append(f"<b>Konum:</b> {escape(' / '.join(loc_parts))}")
+        
+        extra_html = ""
+        if extra_info:
+            extra_html = '<div class="info-group"><div class="label">Ek Detaylar</div><div class="value" style="font-size: 13px;">' + " | ".join(extra_info) + "</div></div>"
+
+        css = """
+        body { margin: 0; background: #f8fafc; font-family: 'Segoe UI', system-ui, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        .card { background: white; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); width: 500px; padding: 25px; position: relative; border: 1px solid #e2e8f0; }
+        .card::before { content: ''; position: absolute; top: 0; left: 0; width: 100%; height: 4px; background: #2563eb; border-radius: 12px 12px 0 0; }
+        
+        .header { display: flex; align-items: center; margin-bottom: 20px; padding-bottom: 15px; border-bottom: 1px solid #f1f5f9; }
+        .seal-box { width: 44px; height: 44px; background: #eff6ff; border-radius: 10px; display: flex; align-items: center; justify-content: center; margin-right: 12px; color: #2563eb; }
+        .title-box { flex: 1; }
+        .title { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
+        .status { font-size: 16px; font-weight: 700; color: #1e293b; }
+        
+        .info-group { margin-bottom: 15px; }
+        .label { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px; }
+        .value { font-size: 14px; font-weight: 600; color: #334155; line-height: 1.4; }
+        .value.highlight { color: #2563eb; font-size: 17px; }
+        
+        .footer { margin-top: 20px; padding-top: 15px; border-top: 1px dashed #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+        .date-box { color: #64748b; font-size: 12px; font-weight: 500; }
+        .info-badge { background: #f1f5f9; color: #475569; padding: 4px 10px; border-radius: 6px; font-size: 10px; font-weight: 700; }
+        """
+        
+        seal_svg = """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.5 3.8 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>"""
+        
+        html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <style>{css}</style>
+        </head>
+        <body>
+            <div class="card">
+                <div class="header">
+                    <div class="seal-box">{seal_svg}</div>
+                    <div class="title-box">
+                        <div class="title">SERTİFİKA BİLGİLERİ</div>
+                        <div class="status">Elektronik İmza Detayları</div>
+                    </div>
+                </div>
+                
+                <div class="info-group">
+                    <div class="label">Sertifika Sahibi (İmzalayan)</div>
+                    <div class="value highlight">{escape(signer)}</div>
+                </div>
+                
+                <div class="info-group">
+                    <div class="label">Kurum / Organizasyon</div>
+                    <div class="value">{escape(org)}</div>
+                </div>
+
+                {extra_html}
+                
+                <div class="info-group">
+                    <div class="label">Sertifika Makamı (Issuer)</div>
+                    <div class="value" style="font-size: 12px; color: #64748b; font-weight: 500;">{escape(issuer)}</div>
+                </div>
+                
+                <div class="footer">
+                    <div class="date-box">İmza Zamanı: <b>{escape(date)}</b></div>
+                    <div class="info-badge">P7S / ASN.1</div>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        return html
+
+    def _extract_signature_info(self, data: bytes) -> dict:
+        """ASN.1 verisinden imza bilgilerini akıllıca ayıklar."""
+        # Common Name (CN): 2.5.4.3
+        cns = self._find_asn1_strings(data, b"\x55\x04\x03")
+        # Organization (O): 2.5.4.10
+        orgs = self._find_asn1_strings(data, b"\x55\x04\x0A")
+        # Organizational Unit (OU): 2.5.4.11
+        ous = self._find_asn1_strings(data, b"\x55\x04\x0B")
+        # Serial Number: 2.5.4.5
+        serials = self._find_asn1_strings(data, b"\x55\x04\x05")
+        # Title: 2.5.4.12
+        titles = self._find_asn1_strings(data, b"\x55\x04\x0C")
+        # Email: 1.2.840.113549.1.9.1
+        emails = self._find_asn1_strings(data, b"\x2A\x86\x48\x86\xF7\x0D\x01\x09\x01")
+        # Locality (L): 2.5.4.7
+        cities = self._find_asn1_strings(data, b"\x55\x04\x07")
+        # State (ST): 2.5.4.8
+        states = self._find_asn1_strings(data, b"\x55\x04\x08")
+        # Country (C): 2.5.4.6
+        countries = self._find_asn1_strings(data, b"\x55\x04\x06")
+        # Description: 2.5.4.13
+        descs = self._find_asn1_strings(data, b"\x55\x04\x0D")
+        # Given Name: 2.5.4.42
+        givens = self._find_asn1_strings(data, b"\x55\x04\x2A")
+        # Surname: 2.5.4.4
+        surnames = self._find_asn1_strings(data, b"\x55\x04\x04")
+        # Signing Time: 1.2.840.113549.1.9.5
+        dates = self._find_asn1_strings(data, b"\x2A\x86\x48\x86\xF7\x0D\x01\x09\x05", is_time=True)
+
+        info = {
+            "signer": "", "issuer": "", "org": "", "date": "",
+            "unit": "", "serial": "", "title": "", "email": "",
+            "city": "", "state": "", "country": "", "desc": ""
+        }
+
+        # Strateji:
+        # - CN listesinde GENELLİKLE en sonuncusu veya TÜBİTAK içermeyeni imzalayandır.
+        # - O listesinde TÜBİTAK veya kurum adı bulunur.
+        
+        potential_signers = []
+        potential_issuers = []
+        
+        for cn in cns:
+            cn_clean = cn.strip()
+            if not cn_clean: continue
+            
+            # Issuer (Makam) anahtar kelimeleri
+            is_issuer = any(x in cn_clean.upper() for x in [
+                "KAMU SM", "SERTİFİKA", "MAKAM", "ROOT", "AUTHORITY", "CA ", 
+                "HİZMET SAĞLAYICI", "HIZMET SAGLAYICI", "SAGLAYICISI", "SAĞLAYICISI"
+            ])
+            
+            if is_issuer:
+                potential_issuers.append(cn_clean)
+            else:
+                potential_signers.append(cn_clean)
+
+        # Karar ver
+        if potential_signers:
+            # Eğer birden fazla varsa, genellikle en kısa veya sayı içermeyen isimdir?
+            # Veya ilk bulunan (imzalayan sertifikası genellikle önceliklidir)
+            info["signer"] = potential_signers[0]
+        
+        if potential_issuers:
+            # En son makam genellikle kök veya alt makamdır
+            info["issuer"] = potential_issuers[0]
+            
+        if orgs:
+            info["org"] = orgs[0]
+            
+        if ous:
+            info["unit"] = ous[0]
+            
+        if serials:
+            info["serial"] = serials[0]
+            
+        if titles:
+            info["title"] = titles[0]
+            
+        if descs:
+            info["desc"] = descs[0]
+
+        # Ad ve Soyad ayrı geldiyse birleştir
+        if givens and surnames and not info["signer"]:
+            info["signer"] = f"{givens[0]} {surnames[0]}"
+            
+        if emails:
+            info["email"] = emails[0]
+
+        if cities:
+            info["city"] = cities[0]
+        if states:
+            info["state"] = states[0]
+        if countries:
+            info["country"] = countries[0]
+            
+        if dates:
+            # UTCTime veya GeneralizedTime formatını insan diline çevir (YYMMDDHHMMSSZ)
+            raw_date = dates[0]
+            if len(raw_date) >= 12:
+                try:
+                    # Basitçe: 20YY-MM-DD HH:MM
+                    if len(raw_date) >= 14: # GeneralizedTime
+                        info["date"] = f"{raw_date[6:8]}.{raw_date[4:6]}.{raw_date[0:4]} {raw_date[8:10]}.{raw_date[10:12]}"
+                    else: # UTCTime
+                        prefix = "20" if int(raw_date[0:2]) < 50 else "19"
+                        info["date"] = f"{raw_date[4:6]}.{raw_date[2:4]}.{prefix}{raw_date[0:2]} {raw_date[6:8]}.{raw_date[8:10]}"
+                except:
+                    info["date"] = raw_date
+        
+        # Son rötüş: Eğer signer hala boşsa ama bir CN varsa onu al
+        if not info["signer"] and cns:
+            info["signer"] = cns[-1]
+
+        return info
+
+    def _find_asn1_strings(self, data: bytes, oid: bytes, is_time=False) -> list[str]:
+        """Belirli bir OID'den sonra gelen ASN.1 string değerlerini bulur."""
+        results = []
+        pos = 0
+        while True:
+            pos = data.find(oid, pos)
+            if pos == -1: break
+            
+            # OID'den sonra bir string tag'i ara (UTF8: 0x0C, Printable: 0x13, BMP: 0x1E, UTCTime: 0x17, Generalized: 0x18)
+            search_limit = 20
+            found_str = False
+            for i in range(pos + len(oid), pos + len(oid) + search_limit):
+                if i >= len(data): break
+                tag = data[i]
+                
+                # UTCTime (0x17) veya GeneralizedTime (0x18)
+                if is_time and tag in (0x17, 0x18):
+                    length = data[i+1]
+                    val = data[i+2:i+2+length].decode("ascii", errors="ignore")
+                    results.append(val)
+                    found_str = True
+                    break
+                
+                # String tagleri
+                if tag in (0x0C, 0x13, 0x1E):
+                    length = data[i+1]
+                    if length > 128: # Uzun form (nadiren isimler için)
+                        len_bytes = length & 0x7F
+                        # Basitçe geçelim veya destekleyelim
+                        i += len_bytes
+                        continue
+                    
+                    raw_val = data[i+2:i+2+length]
+                    if tag == 0x1E: # BMPString (UTF-16BE)
+                        val = raw_val.decode("utf-16be", errors="ignore")
+                    else:
+                        # Türkçe karakterler için akıllı kod çözme
+                        try:
+                            # 1. UTF-8 dene
+                            val = raw_val.decode("utf-8")
+                            # Eğer UTF-8 olarak çözüldü ama içinde '' varsa veya anlamsızsa Latin-5 de denebilir
+                            # Ama genellikle decode hatası verir.
+                        except UnicodeDecodeError:
+                            try:
+                                # 2. Windows-1254 (Turkish) dene
+                                val = raw_val.decode("cp1254")
+                            except UnicodeDecodeError:
+                                # 3. Fallback
+                                val = raw_val.decode("latin-5", errors="replace")
+                    
+                    results.append(val)
+                    found_str = True
+                    break
+            
+            pos += len(oid)
+        return results
+
     def get_udf_content(self) -> str:
         """UDF dosyasÄ±nÄ± mÃ¼mkÃ¼nse ZIP iÃ§eriÄŸiyle, deÄŸilse metin/binary Ã¶zetle gÃ¶sterir."""
         if not self.is_udf:

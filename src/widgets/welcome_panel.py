@@ -69,12 +69,13 @@ class WelcomePanel(QWidget):
         # ── Ana başlık ──
         title = QLabel("EypPort")
         title.setObjectName("welcomeTitle")
-        title.setFont(QFont("Segoe UI", 24, QFont.Weight.Bold))
+        title.setFont(QFont("Segoe UI", 48, QFont.Weight.Bold))
+        title.setStyleSheet("letter-spacing: 2px; color: #0F172A;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
         
         # ── Alt başlık ──
-        subtitle = QLabel("E-Yazışma Paketlerini, e-Posta Dosyalarını ve UDF Belgelerini\nGörüntüleyin, Yazdırın ve Dışa Aktarın")
+        subtitle = QLabel("E-Yazışma Paketlerini (EYP), e-posta iletilerini (EML) ve KEP iletilerini (EML)\ngörüntüleyin; eklerini inceleyin, yazdırın ve dışa aktarın.")
         subtitle.setObjectName("welcomeSubtitle")
         subtitle.setFont(QFont("Segoe UI", 13))
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)

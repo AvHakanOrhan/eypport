@@ -28,8 +28,8 @@ class Toolbar(QWidget):
     # Tasarım sabitleri
     TOOLBAR_HEIGHT = 50
     BUTTON_ICON_SIZE = 18
-    ICON_COLOR = "#334155"
-    ICON_COLOR_HOVER = "#0F172A"
+    ICON_COLOR = "#2563EB"
+    ICON_COLOR_HOVER = "#1D4ED8"
     
     def __init__(self, parent=None):
         super().__init__(parent)

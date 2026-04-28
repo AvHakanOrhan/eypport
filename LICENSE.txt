@@ -12,7 +12,7 @@ EYPPORT YAZILIM LİSANS SÖZLEŞMESİ
 
 3. FİKRİ MÜLKİYET HAKLARI
 
-Yazılımın kaynak kodları, tasarımı, logoları, "TifBak" markası ve ilgili tüm dökümantasyon üzerindeki mülkiyet hakları münhasıran lisans sahibine aittir. Bu sözleşme, Kullanıcıya Yazılım üzerinde herhangi bir mülkiyet hakkı vermez; sadece kullanım hakkı tanır.
+Yazılımın kaynak kodları, tasarımı, logoları, "EypPort" markası ve ilgili tüm dökümantasyon üzerindeki mülkiyet hakları münhasıran lisans sahibine aittir. Bu sözleşme, Kullanıcıya Yazılım üzerinde herhangi bir mülkiyet hakkı vermez; sadece kullanım hakkı tanır.
 
 4. SORUMLULUK SINIRLANDIRMASI (GARANTİ MUAFİYETİ)
 
@@ -34,7 +34,7 @@ Yazılım, kullanıcının kendi bilgisayarında kayıtlı bulunan .eml uzantıl
 
 b) İnternet Kullanımı (Yalnızca .eml İçindeki Harici Kaynaklar İçin)
 
-Yazılım, açılan .eml dosyasının içeriğinde bulunan harici kaynaklara (örneğin; resim, tablo, stil dosyası, şablon gibi HTTPS uzantılı internet adresleri) erişmek için internet bağlantısı kullanabilir. Bu erişim, yalnızca e-posta içeriğinin doğru ve eksiksiz görüntülenebilmesi amacıyla gerçekleştirilir.
+Yazılım, açılan .eml dosyasının içeriğinde bulunan harici kaynaklara (örneğin; resim, tablo, stil dosyası, şablon gibi HTTPS uzantılı internet adresleri) erişmek için internet bağlantısı kullanabilir. Bu erişim, yalnızca e-posta içeriğinin doğru ve eksiksiz görüntülenebilmesi amacıyla gerçekleştirilir. Bunun dışında internet bağlantısı kurmaz.
 
 c) Güvenlik Düzenlemesi (Veri Sızdırma Engeli)
 
@@ -44,7 +44,7 @@ d) Kişisel Veri Toplanmaz ve İşlenmez
 
 Yazılım; kullanıcının adı, soyadı, e-posta adresi, telefon numarası veya kullanıcıyı doğrudan tanımlayabilecek herhangi bir kişisel verisini kendi sunucularına kaydetmez, işlemez veya depolamaz. İnternet bağlantısı sırasında, bağlantının doğası gereği IP adresi gibi teknik bilgiler, ziyaret edilen harici sunuculara (örneğin; resim barındıran siteler) otomatik olarak iletilir. Bu bilgiler, lisans sahibi tarafından toplanmaz, kaydedilmez veya işlenmez; tamamen üçüncü taraf sunucuların kendi gizlilik politikalarına tabidir.
 
-e) .eml Dosyasının İçeriğinden KULLANICI SORUMLUDUR (ÇOK ÖNEMLİ)
+e) .eml Dosyasının İçeriğinden kullanıcı sorumludur
 
 Kullanıcı, .eml dosyasını kendi bilgisayarına kendisi indirmiş, kendisi kaydetmiş ve kendisi açmıştır. Yazılım, bu .eml dosyasının;
 
@@ -56,9 +56,7 @@ Kim tarafından gönderildiğini,
 
 İçeriğinde kişisel veri (kimlik, adres, sağlık bilgisi vb.) bulunup bulunmadığını,
 
-İçeriğinde kötü amaçlı yazılım (malware, phishing, virüs vb.) olup olmadığını
-
-denetlemez, bilmez ve sorumluluğunu üstlenmez.
+İçeriğinde kötü amaçlı yazılım (malware, phishing, virüs vb.) olup olmadığını denetlemez, bilmez ve sorumluluğunu üstlenmez.
 
 .eml dosyasının içeriğinden, bu içeriğin görüntülenmesinden, içerik nedeniyle uğranabilecek her türlü maddi veya manevi zarardan tamamen kullanıcı sorumludur. Kullanıcı, .eml dosyasını açmadan önce, dosyanın güvenilir bir kaynaktan geldiğinden emin olmakla yükümlüdür.
 

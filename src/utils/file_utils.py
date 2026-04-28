@@ -9,6 +9,7 @@ import logging
 import zipfile
 from pathlib import Path
 from datetime import datetime
+import email.utils
 
 from .paths import logs_dir
 
@@ -129,26 +130,38 @@ def safe_filename(name: str) -> str:
 
 def format_eyp_date(date_str: str) -> str:
     """
-    EYP tarih formatını (ISO-8601) kullanıcı dostu formata çevirir.
-    Örnek: 2026-04-10T09:27:29.661+03:00 -> 10.04.2026 09:27
+    EYP veya EML tarih formatını kullanıcı dostu formata çevirir.
+    Örnek: 2026-04-10T09:27:29... -> 10.04.2026 09.27
+    Örnek: Mon, 12 May 2025... -> 12.05.2025 22.59
     """
     if not date_str or date_str == "—":
         return "—"
     
+    dt = None
     try:
-        # T ve + karakterlerine göre parse et (Veya isoformat)
-        # Python 3.11+ isofromat() daha yetenekli
-        dt = datetime.fromisoformat(date_str.replace('Z', '+00:00'))
-        return dt.strftime("%d.%m.%Y %H:%M")
+        # 1. ISO-8601 (EYP Standart) dene
+        clean_date = date_str.replace('Z', '+00:00')
+        dt = datetime.fromisoformat(clean_date)
     except Exception:
-        # Fallback: Sadece ilk 10 ve saat kısmını almaya çalış
         try:
-            # 2026-04-10T09:27...
+            # 2. RFC 2822 (EML/Email Standart) dene
+            dt = email.utils.parsedate_to_datetime(date_str)
+        except Exception:
+            pass
+
+    if dt:
+        return dt.strftime("%d.%m.%Y %H.%M")
+    
+    # 3. Fallback: Manuel parçalama dene (2026-04-10T09:27...)
+    try:
+        if 'T' in date_str:
             parts = date_str.split('T')
-            date_part = parts[0] # 2026-04-10
-            time_part = parts[1][:5] # 09:27
+            date_part = parts[0]
+            time_part = parts[1][:5].replace(':', '.')
             y, m, d = date_part.split('-')
             return f"{d}.{m}.{y} {time_part}"
-        except Exception:
-            return date_str
+    except Exception:
+        pass
+
+    return date_str
 

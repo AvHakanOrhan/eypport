@@ -187,43 +187,62 @@ class SettingsDialog(QDialog):
         
         content = QWidget()
         c_layout = QVBoxLayout(content)
-        c_layout.setSpacing(18)
+        c_layout.setSpacing(15)
         
-        faq_items = [
-            ("EypPort'un Temel Amacı Nedir?", 
-             "EypPort; UYAP ve UETS (Ulusal Elektronik Tebligat Sistemi) üzerinden gelen .eyp ve .eml uzantılı elektronik yazışma paketlerini hızlı, güvenli ve kullanıcı dostu bir arayüzle görüntülemek amacıyla geliştirilmiştir."),
-            
-            ("UYAP ve UETS Dosyalarını Nasıl Açabilirim?", 
-             "UYAP'tan indirilen .eyp/.udf dosyalarını veya UETS'den gelen .eml uzantılı tebligat paketlerini doğrudan programa sürükleyerek veya araç çubuğundaki 'Aç' butonlarını kullanarak anında görüntüleyebilirsiniz."),
-            
-            ("UDF Belgelerini Düzenleyebilir miyim?", 
-             "EypPort bir 'Görüntüleyici' yazılımdır. UDF belgeleri üzerinde düzenleme yapmak isterseniz, sağ paneldeki 'Uyap Editör ile Aç' butonunu kullanarak belgeyi resmi UYAP editöründe açabilirsiniz."),
-            
-            ("Hash Doğrulaması (Yeşil İşaret) Ne Anlama Gelir?", 
-             "Bu işaret, UYAP veya UETS sisteminden gelen belgenin yolda bozulmadığını ve orijinal paket içeriğiyle tam uyumlu olduğunu gösterir. Belgenin üzerinde değişiklik yapılmadığının kanıtıdır."),
-            
-            ("Dışa Aktar Butonu Ne İşe Yarar?", 
-             "Bu buton, kapalı bir paket (.eyp veya .eml) içindeki tüm belgeleri ve ekleri seçtiğiniz bir klasöre topluca çıkartmanızı sağlar. Böylece paket içeriğini bağımsız dosyalar olarak kaydedebilir veya paylaşabilirsiniz."),
-            
-            ("Birden Fazla Belgeyi Aynı Anda İnceleyebilir miyim?", 
-             "Evet, EypPort sekmeli bir yapıya sahiptir. Farklı paketleri veya tebligatları yeni sekmeler olarak açabilir, aralarında hızlıca geçiş yaparak kıyaslama yapabilirsiniz.")
+        sections = [
+            ("1. Temel Özellikler ve Kullanım", [
+                ("EypPort ne yapar?", 
+                 "EypPort; UYAP ve UETS (Ulusal Elektronik Tebligat Sistemi) üzerinden iletilen .eyp ve .eml uzantılı elektronik yazışma paketlerini açmanıza, görüntülemenize, içeriklerini dışa aktarmanıza ve yazdırmanıza olanak tanıyan profesyonel bir görüntüleyici yazılımdır."),
+                
+                ("UYAP ve UETS dosyalarını nasıl açabilirim?", 
+                 "Dosyalarınızı görüntülemek için iki pratik yöntem kullanabilirsiniz:\n\n• Sürükle-Bırak: Bilgisayarınızdaki .eyp veya .eml dosyasını doğrudan programın üzerine sürükleyebilirsiniz.\n• Aç Butonu: Araç çubuğunda bulunan 'Aç' butonlarını kullanarak dosya yolunu seçebilirsiniz.\n\nİpucu: UETS üzerinden gelen tebligatları bu yöntemle arşivleyebilir, internete ihtiyaç duymadan dilediğiniz zaman inceleyebilirsiniz."),
+                
+                ("Birden fazla belgeyi aynı anda inceleyebilir miyim?", 
+                 "Evet. EypPort sekmeli bir yapıya sahiptir. Farklı paketleri veya tebligatları yeni sekmelerde açabilir, aralarında hızlıca geçiş yaparak belgeleri kıyaslayabilirsiniz.")
+            ]),
+            ("2. Belge Yönetimi ve Düzenleme", [
+                ("UDF belgelerini düzenleyebilir miyim?", 
+                 "EypPort temel olarak bir 'Görüntüleyici' yazılımdır. Ancak, bir UDF belgesi üzerinde değişiklik yapmanız gerekirse, sağ paneldeki 'Uyap Editör ile Aç' butonuna tıklayarak belgeyi doğrudan UYAP Editör'de düzenleme modunda açabilirsiniz."),
+                
+                ("'Dışa Aktar' butonu ne işe yarar?", 
+                 "Bu özellik, kapalı bir paket (.eyp veya .eml) içerisindeki tüm dokümanları ve ekleri (ekli PDF’ler, resimler, üst yazılar vb.) topluca seçtiğiniz bir klasöre çıkartır. Böylece paket içeriğini bağımsız dosyalar olarak kaydedebilir veya paylaşabilirsiniz."),
+                
+                ("Belgeleri yazdırabilir miyim?", 
+                 "Görüntülediğiniz her türlü belgeyi (UDF, PDF, Resim veya XML) araç çubuğundaki Yazdır butonuna tıklayarak veya Ctrl+P klavye kısayolunu kullanarak doğrudan yazıcınıza gönderebilirsiniz.")
+            ]),
+            ("3. İpuçları ve Gelişmiş Özellikler", [
+                ("Windows sağ tık menüsüne EypPort'u nasıl eklerim?", 
+                 "Dosyalarınızı daha hızlı açmak için Ayarlar sekmesinden 'Sağ Tık Menüsüne Ekle' seçeneğini aktif edebilirsiniz. Bu sayede Windows Gezgini'nde herhangi bir .eyp veya .eml dosyasına sağ tıklayıp 'EypPort ile Aç' diyerek anında görüntüleme yapabilirsiniz."),
+                
+                ("Belge ID ve sayı bilgilerini nasıl kopyalayabilirim?", 
+                 "Sol panelde yer alan Belge ID veya Sayı numarasının hemen yanındaki küçük 'Kopyala' ikonuna tıklayarak bu bilgileri anında panoya alabilirsiniz. Bu işlem, bilgileri UYAP veya DYS gibi sistemlere manuel yazma zahmetinden sizi kurtarır."),
+                
+                ("Çoklu alıcı listesini nasıl görebilirim?", 
+                 "Eğer bir paket birden fazla kuruma veya kişiye gönderilmişse, Alıcı kısmındaki '+X alıcı daha' bağlantısına tıklayarak tüm dağıtım listesini ayrı bir pencerede detaylı olarak inceleyebilirsiniz.")
+            ])
         ]
         
-        for question, answer in faq_items:
-            q_label = QLabel(question)
-            q_label.setStyleSheet("font-weight: bold; color: #1E293B; font-size: 13px;")
-            q_label.setWordWrap(True)
-            c_layout.addWidget(q_label)
+        for section_title, items in sections:
+            # Bölüm Başlığı
+            s_label = QLabel(section_title)
+            s_label.setStyleSheet("font-weight: bold; color: #2563EB; font-size: 15px; margin-top: 10px;")
+            c_layout.addWidget(s_label)
             
-            a_label = QLabel(answer)
-            a_label.setStyleSheet("color: #475569; font-size: 12px; line-height: 1.4;")
-            a_label.setWordWrap(True)
-            c_layout.addWidget(a_label)
-            
-            # Ayırıcı çizgi
+            for question, answer in items:
+                q_label = QLabel(question)
+                q_label.setStyleSheet("font-weight: bold; color: #1E293B; font-size: 13px; margin-top: 5px;")
+                q_label.setWordWrap(True)
+                c_layout.addWidget(q_label)
+                
+                a_label = QLabel(answer)
+                a_label.setStyleSheet("color: #475569; font-size: 12px; line-height: 1.5;")
+                a_label.setWordWrap(True)
+                c_layout.addWidget(a_label)
+                
+            # Bölüm sonu ayırıcı
             line = QFrame()
             line.setFrameShape(QFrame.Shape.HLine)
-            line.setStyleSheet("color: #F1F5F9;")
+            line.setStyleSheet("color: #E2E8F0; margin-top: 10px;")
             c_layout.addWidget(line)
             
         c_layout.addStretch()
@@ -233,29 +252,62 @@ class SettingsDialog(QDialog):
         return tab
 
     def _create_license_tab(self) -> QWidget:
+        from PySide6.QtWidgets import QTextBrowser
         tab = QWidget()
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setContentsMargins(10, 10, 10, 10)
         
-        text = QTextEdit()
-        text.setReadOnly(True)
+        license_view = QTextBrowser()
+        license_view.setReadOnly(True)
+        license_view.setOpenExternalLinks(True)
+        from PySide6.QtGui import QFont
+        license_view.setFont(QFont("Segoe UI", 10))
+        license_view.setStyleSheet("""
+            QTextBrowser {
+                background-color: #FFFFFF; 
+                color: #000000;
+                border: 1px solid #E2E8F0; 
+                border-radius: 4px; 
+                padding: 15px;
+                font-size: 13px;
+            }
+        """)
+        # Tüm alt metinlerin siyah olmasını garanti altına alalım
+        license_view.document().setDefaultStyleSheet("h1, h2, h3, h4, h5, h6, p, li { color: #000000; }")
         
-        # LICENSE.txt dosyasını kök dizinden oku
-        license_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "LICENSE.txt")
+        # Dosya yollarını belirle
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        base_dir = os.path.abspath(os.path.join(current_dir, "..", ".."))
+        md_path = os.path.join(base_dir, "LICENSE.md")
+        txt_path = os.path.join(base_dir, "LICENSE.txt")
         
-        if os.path.exists(license_path):
+        content_loaded = False
+        
+        # 1. Markdown yüklemeyi dene
+        if os.path.exists(md_path):
             try:
-                with open(license_path, "r", encoding="utf-8") as f:
+                with open(md_path, "r", encoding="utf-8") as f:
                     content = f.read()
-                    text.setPlainText(content)
-            except Exception as e:
-                text.setPlainText(f"Lisans dosyası okunurken hata oluştu: {str(e)}")
-        else:
-            # Fallback (dosya yoksa)
-            text.setPlainText("Lisans dosyası (LICENSE.txt) kök dizinde bulunamadı.")
-            
-        layout.addWidget(text)
+                    if content.strip():
+                        license_view.setMarkdown(content)
+                        content_loaded = True
+            except Exception:
+                pass
+                
+        # 2. Markdown başarısızsa TXT dene
+        if not content_loaded and os.path.exists(txt_path):
+            try:
+                with open(txt_path, "r", encoding="utf-8") as f:
+                    license_view.setPlainText(f.read())
+                    content_loaded = True
+            except Exception:
+                pass
         
+        # 3. Hiçbiri yoksa uyarı ver
+        if not content_loaded:
+            license_view.setPlainText("Lisans sözleşmesi dosyası (LICENSE.md veya LICENSE.txt) bulunamadı.")
+            
+        layout.addWidget(license_view)
         return tab
 
     def _apply_registry_settings(self):

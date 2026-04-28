@@ -158,12 +158,18 @@ class EYPHandler:
                 lower_name = file_name.lower()
                 rel_lower = rel_path.lower().replace("\\", "/")
                 
-                # KEP ise ana_evrak.html veya ana_evrak.pdf ana evraktır
-                if package.package_type == "kep":
-                    if lower_name in ["ana_evrak.html", "ana_evrak.pdf"]:
-                        package.main_document = attachment
-                    else:
-                        package.attachments.append(attachment)
+                # KEP veya EML ise ana_evrak veya İleti Metni ana evraktır
+                is_main_file = lower_name in ["ana_evrak.html", "ana_evrak.pdf", "ustyazi.pdf", "ust_yazi.pdf"]
+                if not is_main_file:
+                    # Türkçe karakterli 'İleti Metni' kontrolü (Hem büyük İ hem küçük i için)
+                    is_main_file = "ileti metni" in lower_name or "İleti Metni" in file_name
+                
+                if package.package_type in ["kep", "eml"] and is_main_file:
+                    package.main_document = attachment
+                    continue
+                
+                if package.package_type in ["kep", "eml"]:
+                    package.attachments.append(attachment)
                     continue
 
                 # UDF ise .udf dosyası ana evraktır

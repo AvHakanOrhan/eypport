@@ -172,6 +172,49 @@ class DocumentTab(QWidget):
         self._web_ready = False
         self._pending_web_print = None
         self._setup_ui()
+        # EML Dosyaları (.eml veya Ekli İletiler)
+        if self.session.category == 'eml' or self.session.file_path.lower().endswith('.eml'):
+            try:
+                import email
+                from email import policy
+                with open(self.session.file_path, 'rb') as f:
+                    msg = email.message_from_binary_file(f, policy=policy.default)
+                # Header bilgilerini çek
+                from_str = msg.get('from', 'Belirsiz')
+                to_str = msg.get('to', 'Belirsiz')
+                subj_str = msg.get('subject', 'Konu Yok')
+                from ..utils.file_utils import format_eyp_date
+                date_str = format_eyp_date(str(msg.get('date', '')))
+                if date_str == "—" or not date_str: date_str = "Belirsiz"
+                
+                header_html = f"""
+                <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 15px; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0; margin-bottom: 20px;">
+                    <div style="font-size: 18px; font-weight: bold; color: #1e293b; margin-bottom: 10px;">{subj_str}</div>
+                    <table style="font-size: 13px; color: #64748b; border-collapse: collapse;">
+                        <tr><td style="padding-right: 15px; font-weight: 600; color: #475569;">Kimden:</td><td>{from_str}</td></tr>
+                        <tr><td style="padding-right: 15px; font-weight: 600; color: #475569;">Kime:</td><td>{to_str}</td></tr>
+                        <tr><td style="padding-right: 15px; font-weight: 600; color: #475569;">Tarih:</td><td>{date_str}</td></tr>
+                    </table>
+                </div>
+                """
+                
+                body = msg.get_body(preferencelist=('html', 'plain'))
+                if body:
+                    self.session.is_html = True # Header eklediğimiz için artık her zaman HTML modunda gösterelim
+                    content = body.get_content()
+                    if body.get_content_type() == 'text/plain':
+                        # Plain text'i HTML'e çevir
+                        content = f"<pre style='font-family:inherit; white-space: pre-wrap;'>{content}</pre>"
+                    
+                    self.session._text_content = header_html + content
+                else:
+                    self.session._text_content = header_html + "<p style='padding:20px; color:#64748b;'>Bu iletide görüntülenebilir bir metin içeriği bulunamadı.</p>"
+            except Exception as e:
+                self.session._text_content = f"İleti okuma hatası: {str(e)}"
+            self.session.is_text = not self.session.is_html
+            self.session.is_pdf = False
+            self.session.is_visual = False
+            
         self._load_content()
     
     def _setup_ui(self):
@@ -209,8 +252,8 @@ class DocumentTab(QWidget):
             self._html_fallback_mode = False
             self._html_fallback_reason = ""
             
-            # Dava bilgileri XML'i veya HTML/UDF → WebEngine kullan
-            if self.session.is_html or self.session.is_udf or (self.session.is_xml and self.session.is_dava_xml):
+            # Dava bilgileri XML'i veya HTML/UDF/Signature → WebEngine kullan
+            if self.session.is_html or self.session.is_udf or self.session.is_signature or (self.session.is_xml and self.session.is_dava_xml):
                 if WEBENGINE_AVAILABLE:
                     self.web_view = QWebEngineView()
                     self.web_view.loadStarted.connect(self._on_web_load_started)
@@ -425,7 +468,8 @@ class DocumentTab(QWidget):
                 sender_str = meta.sender or "Belirsiz"
                 recv_str = meta.receiver or "Belirsiz"
                 subj_str = meta.subject or "(Konu Yok)"
-                date_str = meta.date or "Belirsiz"
+                from ..utils.file_utils import format_eyp_date
+                date_str = format_eyp_date(meta.date) if meta.date else "Belirsiz"
                 
                 header_html = f"""
                 <style>
@@ -478,7 +522,14 @@ class DocumentTab(QWidget):
             elif hasattr(self, 'text_view') and self.text_view:
                 self.text_view.setPlainText(self.session.get_xml_content())
         elif self.session.is_signature:
-            self.text_view.setPlainText(self.session.get_signature_content())
+            if hasattr(self, 'web_view') and self.web_view:
+                self._web_ready = False
+                self.web_view.setHtml(self.session.get_signature_html())
+            elif hasattr(self, 'text_view') and self.text_view:
+                if isinstance(self.text_view, QTextBrowser):
+                    self.text_view.setHtml(self.session.get_signature_html())
+                else:
+                    self.text_view.setPlainText(self.session.get_signature_content())
         elif self.session.is_udf:
             if hasattr(self, 'web_view') and self.web_view:
                 self._web_ready = False
@@ -712,37 +763,15 @@ class DocumentTab(QWidget):
             self._render_current_page()
     
     def _show_unsupported(self, layout: QVBoxLayout):
-        """Desteklenmeyen format bildirimi."""
+        """Desteklenmeyen format bildirimi (Sadeleştirilmiş)."""
         container = QWidget()
-        container.setObjectName("unsupportedPanel")
-        
         v_layout = QVBoxLayout(container)
         v_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v_layout.setSpacing(12)
         
-        icon_label = QLabel()
-        icon_label.setPixmap(get_pixmap("file", "#94A3B8", 64))
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v_layout.addWidget(icon_label)
-        
-        msg = QLabel(f"'{self.session.file_name}' için önizleme desteklenmiyor.")
-        msg.setFont(QFont("Segoe UI", 14, QFont.Weight.DemiBold))
+        msg = QLabel(f"'{self.session.file_name}' dosyası için önizleme desteklenmiyor.")
+        msg.setStyleSheet("color: #64748B; font-size: 14px;")
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         v_layout.addWidget(msg)
-        
-        hint = QLabel("Dosyayı harici bir uygulama ile açabilirsiniz.")
-        hint.setFont(QFont("Segoe UI", 11))
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        v_layout.addWidget(hint)
-        
-        open_btn = QPushButton("  Harici Uygulamada Aç")
-        open_btn.setIcon(get_icon("external-link", "#FFFFFF", 16))
-        open_btn.setObjectName("externalOpenButton")
-        open_btn.setFixedSize(220, 38)
-        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_btn.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
-        open_btn.clicked.connect(self._open_external)
-        v_layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         
         layout.addWidget(container)
     
