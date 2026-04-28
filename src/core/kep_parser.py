@@ -47,6 +47,22 @@ class KEPParser:
                 payload = part.get_payload(decode=True)
                 cid = part.get('Content-ID')
                 
+                # S/MIME İmza Kontrolü (MIME tipi veya dosya uzantısı ile)
+                if content_type in ['application/pkcs7-signature', 'application/x-pkcs7-signature'] or (filename and filename.lower().endswith('.p7s')):
+                    try:
+                        # İmza verisini geçici olarak kaydet ve analiz et
+                        from .xml_parser import EYPXmlParser
+                        parser = EYPXmlParser()
+                        certs = parser._extract_certs_from_binary(payload)
+                        if certs:
+                            meta.signer_certs.extend(certs)
+                            # İlk sertifikayı ana imzacı yap
+                            if not meta.signer_name:
+                                meta.signer_name = certs[0].get("name")
+                                meta.signer_title = "KEP S/MIME İmzacı"
+                    except Exception as e:
+                        print(f"[KEPParser] SMIME parse hatası: {e}")
+
                 if payload is None and content_type != 'message/rfc822':
                     continue
                 

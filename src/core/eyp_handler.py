@@ -75,8 +75,14 @@ class EYPHandler:
         if is_eml:
             package.package_type = "kep"
             package.metadata = self._kep_parser.parse_eml_file(eyp_path, str(extract_path))
+            
+            # EML içindeki EYP'den de veri çekmeye çalış (Varsa üstüne yazar veya tamamlar)
+            try:
+                self._xml_parser.parse_metadata(str(extract_path), package.metadata)
+            except Exception: pass
+            
             package.is_valid = True
-            package.signature_status = "EML İçeriği"
+            package.signature_status = f"KEP/EML | {package.metadata.sender or 'Bilinmiyor'}"
         elif is_udf and not zipfile.is_zipfile(eyp_path):
             # Standart (ZIP olmayan) UDF dosyası - Doğrudan kopyala
             dest = os.path.join(extract_path, file_name)
@@ -128,6 +134,21 @@ class EYPHandler:
         
         # 7. Hash doğrulama
         self._validator.validate_package(package)
+        
+        # 8. Detached P7S Kontrolü (KEP/EML veya bazı EYP'ler için)
+        if not package.metadata.signer_certs:
+            for root, _, files in os.walk(extract_path):
+                for f in files:
+                    if f.lower().endswith(".p7s") or f.lower().endswith(".imz"):
+                        try:
+                            with open(os.path.join(root, f), "rb") as sig_f:
+                                sig_data = sig_f.read()
+                                certs = self._xml_parser._extract_certs_from_binary(sig_data)
+                                if certs:
+                                    # Eğer imzalayan yoksa ekle
+                                    if not package.metadata.signer_certs:
+                                        package.metadata.signer_certs.extend(certs)
+                        except Exception: pass
         
         return package
     
@@ -181,6 +202,14 @@ class EYPHandler:
                     continue
                 
                 # ── EYP Mantığı ──
+                # 0. İlişki Üzerinden Tespit (EYP 2.0 Standardı)
+                ust_yazi_rel = "http://eyazisma.dpt/iliskiler/ustyazi"
+                if package.metadata.rels.get(ust_yazi_rel):
+                    rel_target = package.metadata.rels[ust_yazi_rel].lower()
+                    if rel_lower == rel_target or rel_lower == rel_target.lstrip(os.sep):
+                        package.main_document = attachment
+                        continue
+
                 # 1. Tam eşleşme veya spesifik klasör: ustyazi.pdf veya UstYazi/ klasörü
                 if lower_name in ["ustyazi.pdf", "ust_yazi.pdf"]:
                     package.main_document = attachment

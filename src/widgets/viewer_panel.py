@@ -172,8 +172,8 @@ class DocumentTab(QWidget):
         self._web_ready = False
         self._pending_web_print = None
         self._setup_ui()
-        # EML Dosyaları (.eml veya Ekli İletiler)
-        if self.session.category == 'eml' or self.session.file_path.lower().endswith('.eml'):
+        # EML Dosyaları (.eml veya Ekli İletiler) - İmza kartı değilse
+        if not self.session.is_sig_card and (self.session.category == 'eml' or self.session.file_path.lower().endswith('.eml')):
             try:
                 import email
                 from email import policy
@@ -246,14 +246,14 @@ class DocumentTab(QWidget):
             if self.session.has_multiple_pages:
                 nav_bar = self._create_page_nav()
                 self.doc_layout.addWidget(nav_bar)
-        elif self.session.is_xml or self.session.is_text or self.session.is_html or self.session.is_signature or self.session.is_udf:
+        elif self.session.is_xml or self.session.is_text or self.session.is_html or self.session.is_signature or self.session.is_udf or self.session.is_sig_card:
             self.web_view = None
             self.text_view = None
             self._html_fallback_mode = False
             self._html_fallback_reason = ""
             
-            # Dava bilgileri XML'i veya HTML/UDF/Signature → WebEngine kullan
-            if self.session.is_html or self.session.is_udf or self.session.is_signature or (self.session.is_xml and self.session.is_dava_xml):
+            # Dava bilgileri XML'i veya HTML/UDF/Signature/SigCard → WebEngine kullan
+            if self.session.is_html or self.session.is_udf or self.session.is_signature or self.session.is_sig_card or (self.session.is_xml and self.session.is_dava_xml):
                 if WEBENGINE_AVAILABLE:
                     self.web_view = QWebEngineView()
                     self.web_view.loadStarted.connect(self._on_web_load_started)
@@ -538,6 +538,12 @@ class DocumentTab(QWidget):
                 html_text = self.session.get_udf_html()
                 html_text = self._inject_webengine_fallback_banner(html_text)
                 self.text_view.setHtml(html_text)
+        elif self.session.is_sig_card:
+            if hasattr(self, 'web_view') and self.web_view:
+                self._web_ready = False
+                self.web_view.setHtml(self.session.get_signature_card_html())
+            elif hasattr(self, 'text_view') and self.text_view:
+                self.text_view.setHtml(self.session.get_signature_card_html())
         elif self.session.is_text:
             self.text_view.setPlainText(self.session.get_text_content())
 
@@ -851,12 +857,15 @@ class ViewerPanel(QWidget):
         Returns:
             Sekme indeksi
         """
-        # Zaten açık mı kontrol et
+        # Zaten açık mı kontrol et (Aynı dosya yolu VE aynı paket olmalı)
         for tab_idx in range(self.tab_widget.count()):
             tab = self.tab_widget.widget(tab_idx)
-            if isinstance(tab, DocumentTab) and tab.session.file_path == attachment.path:
-                self.tab_widget.setCurrentIndex(tab_idx)
-                return tab_idx
+            if isinstance(tab, DocumentTab):
+                # Sanal dosyalar (__SIGNATURE_CARD__ gibi) benzersiz yol (path) içerdiği için
+                # sadece yol kontrolü yapmak hem hızlı hem de sub-paketler için yeterlidir.
+                if tab.session.file_path == attachment.path:
+                    self.tab_widget.setCurrentIndex(tab_idx)
+                    return tab_idx
         
         # Yeni oturum oluştur
         session = DocumentSession(attachment, package)

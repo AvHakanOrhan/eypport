@@ -19,6 +19,7 @@ FILE_CATEGORY_MAP = {
     'udf':      ('lock',       '#7C3AED', 'UDF'),
     'xml':      ('file',       '#EA580C', 'XML'),
     'signature':('lock',       '#B45309', 'IMZA'),
+    'sig_card': ('shield-check','#059669', 'İMZA BİLGİSİ'), # Yeni kategori
     'eyp':      ('folder',     '#F59E0B', 'PAKET'), 
     'eml':      ('mail',       '#0891B2', 'İLETİ'), # Mail içeriği için özel kategori
     'generic':  ('file',       '#64748B', 'FILE'),
@@ -84,8 +85,14 @@ class FileTree(QWidget):
         if package.main_document:
             self._add_attachment_item(self.tree, package.main_document, is_main=True)
             
+        # İmzalı dosyaları (.imz, .p7s vb.) filtrele
+        filtered_attachments = [
+            a for a in package.attachments 
+            if not any(a.name.lower().endswith(s) for s in ['.imz', '.p7s', '.p7m', '.rels', '.psmdcp', '.psm', '.dcp'])
+        ]
+        
         sorted_attachments = sorted(
-            package.attachments,
+            filtered_attachments,
             key=lambda a: (self._get_sort_priority(a, package), a.name.lower())
         )
         
@@ -105,10 +112,19 @@ class FileTree(QWidget):
                     first_useful_document = sub_pkg.main_document
             
         # Eğer otomatik bir belge açmamız gerekiyorsa sinyal gönder
-        if first_useful_document:
-            self.file_clicked.emit(first_useful_document)
-            
-        self.header_label.setText(f"EKLER ({len(package.attachments) + (1 if package.main_document else 0)} Adet)")
+        # En sona "Paraf-İmza-Mühür" sanal öğesini ekle (EYP, KEP veya EML için)
+        if package.package_type in ["eyp", "kep", "eml"]:
+            sig_card = EYPAttachment(
+                name="Paraf-İmza-Mühür",
+                path=f"__SIGNATURE_CARD___{package.file_path}",
+                category="sig_card",
+                is_signed=True
+            )
+            self._add_attachment_item(self.tree, sig_card)
+
+        # Başlık güncelleme (Filtrelenmiş sayı + Sanal öğe)
+        display_count = len(filtered_attachments) + (1 if package.main_document else 0) + 1
+        self.header_label.setText(f"EKLER ({display_count} Adet)")
         self.header_label.setVisible(package.package_type != "udf")
 
     def _get_sort_priority(self, attachment: EYPAttachment, package: EYPPackage) -> int:

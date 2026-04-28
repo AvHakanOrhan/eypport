@@ -48,6 +48,28 @@ class EYPMetadata:
     # İmzacı
     signer_name: str = ""                    # İmzacı adı
     signer_title: str = ""                   # İmzacı unvanı
+    signer_tckn: str = ""                    # İmzacı TCKN
+    
+    # Gelişmiş İmza ve Rol Bilgileri (Unified Card için)
+    preparer_name: str = ""                  # Hazırlayan adı
+    preparer_tckn: str = ""                  # Hazırlayan TCKN
+    preparer_title: str = ""                 # Hazırlayan unvan
+    
+    paraphers: list[dict] = field(default_factory=list)   # [{name, title, date, tckn}, ...]
+    
+    sealer_name: str = ""                    # Mühürleyen kurum/makam
+    sealer_serial: str = ""                  # Mühür sertifika seri no
+    
+    # Sertifika Tabanlı Listeler (IMZ dosyalarından çekilen)
+    signer_certs: list[dict] = field(default_factory=list)  # [{name, issuer, serial, date}, ...]
+    paraf_certs: list[dict] = field(default_factory=list)   # [{name, issuer, serial, date}, ...]
+    sealer_certs: list[dict] = field(default_factory=list)  # [{name, issuer, serial, date}, ...]
+    
+    cert_info: dict = field(default_factory=dict)         # Sertifika detayları
+    
+    # Teknik Doğrulama (Digest)
+    digests: dict[str, str] = field(default_factory=dict)  # {file_name: digest_value}
+    rels: dict[str, str] = field(default_factory=dict)     # {rel_type: target_path}
     
     # Ek Bilgiler
     kep_address: str = ""                    # KEP adresi

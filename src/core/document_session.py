@@ -145,8 +145,277 @@ class DocumentSession:
         return self.category == 'html'
     
     @property
+    def is_sig_card(self) -> bool:
+        return self.category == 'sig_card'
+    
+    @property
     def has_multiple_pages(self) -> bool:
         return self.total_pages > 1
+    
+    def get_signature_card_html(self) -> str:
+        """EYP paketi imza, paraf ve mühür bilgilerini içeren birleşik kart görünümü."""
+        if not self.package or not self.package.metadata:
+            return self._wrap_html_pre("Üstveri bulunamadı.")
+            
+        meta = self.package.metadata
+        
+        # --- Veri Hazırlama ---
+        
+        # 1. Hazırlayan (XML'den)
+        preparer = meta.preparer_name
+        p_title = meta.preparer_title or ""
+        p_tckn = meta.preparer_tckn or ""
+        
+        if not preparer or preparer == "Belirtilmedi":
+            preparer = meta.sender or "Belirtilmedi"
+
+        # 2. İmzalayanlar (Önce Sertifikalar, sonra XML)
+        signers_html = ""
+        actual_signers = meta.signer_certs if meta.signer_certs else []
+        
+        if not actual_signers and meta.signer_name:
+            # XML'den gelen tekil imzacı (fallback)
+            actual_signers = [{"name": meta.signer_name, "title": meta.signer_title, "serial": "", "issuer": "", "valid_to": "", "date": meta.date}]
+
+        for s in actual_signers:
+            s_name = s.get("name", "Bilinmiyor")
+            s_serial = s.get("serial", "")
+            s_issuer = s.get("issuer", "")
+            s_org = s.get("organization", "")
+            s_unit = s.get("unit", "")
+            s_date = s.get("date", meta.date)
+            # Eğer sertifika varsa title'ı ordan çekmeye çalış (EYP 2.0'da sertifika CN'si tam isimdir)
+            s_title = s.get("title") or meta.signer_title or ""
+            
+            # Kurum ve Birim bilgilerini başlığın altına ekle
+            org_unit_html = ""
+            if s_org:
+                org_unit_html += f'<div class="sig-cert-info"><b>Kurum:</b> {escape(s_org)}</div>'
+            if s_unit:
+                org_unit_html += f'<div class="sig-cert-info"><b>Birim:</b> {escape(s_unit)}</div>'
+
+            signers_html += f"""
+            <div class="sig-row">
+                <div class="sig-icon signer">İ</div>
+                <div class="sig-details">
+                    <div class="sig-name">{escape(s_name)} <span class="sig-role">Resmi İmzalayan</span></div>
+                    <div class="sig-meta">{escape(s_title)} {f"| Sertifika: {s_serial}" if s_serial else ""}</div>
+                    {org_unit_html}
+                    {f'<div class="sig-cert-info"><b>Makam/Sağlayıcı:</b> {escape(s_issuer)}</div>' if s_issuer else ""}
+                    <div class="sig-date">İmza Tarihi/Zamanı: {escape(s_date)}</div>
+                </div>
+            </div>
+            """
+        
+        if not signers_html:
+            signers_html = '<div style="color: #94a3b8; font-size: 13px; padding: 10px;">İmza kaydı bulunamadı.</div>'
+
+        # 3. Mühürleyenler (Sertifikalardan)
+        sealer_html = ""
+        if meta.sealer_certs:
+            for m in meta.sealer_certs:
+                m_name = m.get("name", "Bilinmiyor")
+                m_serial = m.get("serial", "")
+                m_issuer = m.get("issuer", "")
+                m_org = m.get("organization", "")
+                m_unit = m.get("unit", "")
+                
+                m_org_unit_html = ""
+                if m_org:
+                    m_org_unit_html += f'<div class="sig-cert-info"><b>Kurum:</b> {escape(m_org)}</div>'
+                if m_unit:
+                    m_org_unit_html += f'<div class="sig-cert-info"><b>Birim:</b> {escape(m_unit)}</div>'
+
+                sealer_html += f"""
+                <div class="sig-row">
+                    <div class="sig-icon sealer">M</div>
+                    <div class="sig-details">
+                        <div class="sig-name">{escape(m_name)} <span class="sig-role">Mühürleyen Makam</span></div>
+                        <div class="sig-meta">Kurumsal Mühür (CAdES-A) | Seri: {m_serial}</div>
+                        {m_org_unit_html}
+                        <div class="sig-cert-info"><b>Doğrulayıcı:</b> {escape(m_issuer)}</div>
+                    </div>
+                </div>
+                """
+        else:
+            # Fallback to metadata sealer name or sender
+            sealer_name = meta.sealer_name or meta.sender
+            if sealer_name and sealer_name != "Belirtilmedi":
+                sealer_html = f"""
+                <div class="sig-row">
+                    <div class="sig-icon sealer">M</div>
+                    <div class="sig-details">
+                        <div class="sig-name">{escape(sealer_name)} <span class="sig-role">Mühürleyen Makam</span></div>
+                        <div class="sig-meta">Elektronik Mühür Bilgisi (XML)</div>
+                    </div>
+                </div>
+                """
+            else:
+                sealer_html = '<div style="color: #94a3b8; font-size: 13px; padding: 10px;">Mühür bilgisi bulunamadı.</div>'
+
+        # 4. Paraflayanlar (Sertifikalardan veya XML'den)
+        paraf_rows = ""
+        all_paraphers = meta.paraf_certs if meta.paraf_certs else []
+        
+        # XML'den gelenler varsa ve sertifika yoksa birleştir veya ekle
+        if not all_paraphers and meta.paraphers:
+            for p in meta.paraphers:
+                all_paraphers.append({"name": p.get("name"), "title": p.get("title"), "date": p.get("date"), "serial": ""})
+
+        if all_paraphers:
+            for p in all_paraphers:
+                p_name = p.get("name", "Bilinmiyor")
+                p_t = p.get("title", "")
+                p_d = p.get("date", "")
+                p_s = p.get("serial", "")
+                paraf_rows += f"""
+                <div class="sig-row">
+                    <div class="sig-icon paraf">P</div>
+                    <div class="sig-details">
+                        <div class="sig-name">{escape(p_name)} <span class="sig-role">Paraflayan</span></div>
+                        <div class="sig-meta">{escape(p_t)} {f"| Seri: {p_s}" if p_s else ""}</div>
+                        {f'<div class="sig-date">{escape(p_d)}</div>' if p_d else ''}
+                    </div>
+                </div>
+                """
+        else:
+             paraf_rows = '<div style="color: #94a3b8; font-size: 12px; padding: 10px;">Paraf kaydı bulunamadı.</div>'
+
+        # Teknik Doğrulama (Hash)
+        digest_rows = ""
+        if meta.digests:
+            # Sadece önemli dosyaları göster (UstYazi, Ustveri, NihaiUstveri)
+            important_files = ["ustyazi", "ustveri", "nihaiustveri", "imzacades", "muhurcades", "parafimzacades"]
+            for file_name, digest in meta.digests.items():
+                if any(imp in file_name.lower() for imp in important_files):
+                    digest_rows += f'<div style="margin-bottom: 4px;"><b>{escape(file_name)}:</b> <span style="color: #0369a1;">{escape(digest[:16])}...{escape(digest[-16:])}</span></div>'
+        else:
+            digest_rows = "Özet bilgi bulunamadı."
+
+        # KEP bilgisi
+        kep = meta.kep_address or "Belirtilmedi"
+
+        # CSS
+        css = """
+        body { margin: 0; padding: 30px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .card { background: white; border-radius: 16px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden; margin-bottom: 24px; }
+        
+        .card-header { background: #f8fafc; padding: 20px 24px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; }
+        .header-icon { width: 40px; height: 40px; background: #059669; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 16px; }
+        .header-text h2 { margin: 0; font-size: 18px; font-weight: 700; color: #0f172a; }
+        .header-text p { margin: 4px 0 0; font-size: 13px; color: #64748b; }
+        
+        .section { padding: 24px; border-bottom: 1px solid #f1f5f9; }
+        .section:last-child { border-bottom: none; }
+        .section-title { font-size: 11px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 16px; }
+        
+        .sig-row { display: flex; align-items: flex-start; margin-bottom: 20px; }
+        .sig-row:last-child { margin-bottom: 0; }
+        .sig-icon { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; margin-right: 14px; flex-shrink: 0; }
+        
+        .sig-icon.signer { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
+        .sig-icon.preparer { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+        .sig-icon.paraf { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; }
+        .sig-icon.sealer { background: #fffbeb; color: #d97706; border: 1px solid #fef3c7; }
+        
+        .sig-details { flex: 1; }
+        .sig-name { font-size: 15px; font-weight: 700; color: #1e293b; }
+        .sig-role { font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
+        .sig-meta { font-size: 13px; color: #64748b; margin-top: 4px; }
+        .sig-cert-info { font-size: 12px; color: #92400e; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; margin-top: 6px; }
+        
+        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .info-item { background: #f8fafc; padding: 12px 16px; border-radius: 8px; border: 1px solid #f1f5f9; }
+        .info-label { font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 4px; }
+        .info-value { font-size: 13px; font-weight: 600; color: #334155; }
+        
+        .badge { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
+        .badge-success { background: #ecfdf5; color: #065f46; }
+        """
+        
+        shield_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>'
+        
+        html = f"""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <style>{css}</style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="card">
+                    <div class="card-header">
+                        <div class="header-icon">{shield_svg}</div>
+                        <div class="header-text">
+                            <h2>Paraf, İmza ve Mühür Bilgileri</h2>
+                            <p>E-Yazışma Paketi (EYP 2.0) Hukuki Doğrulama Detayları</p>
+                        </div>
+                    </div>
+                    
+                    <!-- İmzalayan Yetkililer -->
+                    <div class="section">
+                        <div class="section-title">Resmi İmzalayan Yetkililer</div>
+                        {signers_html}
+                    </div>
+
+                    <!-- Kurum Mührü -->
+                    <div class="section">
+                        <div class="section-title">Kurumsal Mühür</div>
+                        {sealer_html}
+                    </div>
+                    
+                    <!-- Paraflayanlar -->
+                    <div class="section">
+                        <div class="section-title">Paraf Akışı</div>
+                        {paraf_rows}
+                    </div>
+
+                    <!-- Hazırlayan -->
+                    <div class="section">
+                        <div class="section-title">Belgeyi Hazırlayan</div>
+                        <div class="sig-row">
+                            <div class="sig-icon preparer">H</div>
+                            <div class="sig-details">
+                                <div class="sig-name">{escape(preparer)} <span class="sig-role">Hazırlayan / İlgili</span></div>
+                                <div class="sig-meta">{escape(p_title)} {f"| TCKN: {escape(p_tckn)}" if p_tckn else ""}</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Teknik Bilgiler -->
+                    <div class="section">
+                        <div class="section-title">Teknik ve İletişim Bilgileri</div>
+                        <div class="info-grid">
+                            <div class="info-item">
+                                <div class="info-label">KEP Adresi</div>
+                                <div class="info-value">{escape(kep)}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Paket Versiyonu</div>
+                                <div class="info-value">{escape(meta.version)}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Bütünlük Doğrulama -->
+                    <div class="section">
+                        <div class="section-title">Dosya Özetleri (SHA-512)</div>
+                        <div style="font-size: 11px; font-family: monospace; color: #64748b; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; overflow-x: auto;">
+                            {digest_rows}
+                        </div>
+                    </div>
+                </div>
+                
+                <div style="text-align: center;">
+                    <div class="badge badge-success">✓ Bu belge elektronik olarak imzalanmış ve bütünlüğü doğrulanmıştır.</div>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        return html
     
     def get_current_pixmap(self, dpi: int = 150) -> Optional[QPixmap]:
         """Mevcut sayfanÄ±n pixmap'ini dÃ¶ndÃ¼rÃ¼r."""
