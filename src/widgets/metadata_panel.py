@@ -353,10 +353,13 @@ class MetadataPanel(QWidget):
         
         self._current_receivers = meta.receivers
         if len(meta.receivers) > 1:
-            self.more_alici_btn.setText(f"+{len(meta.receivers) - 1} alıcı daha")
+            count = len(meta.receivers) - 1
+            self.more_alici_btn.setText(f"+{count} alıcı daha")
             self.more_alici_btn.setVisible(True)
+            # Debug: print(f"[MetadataPanel] {len(meta.receivers)} alıcı bulundu, buton aktif.")
         else:
             self.more_alici_btn.setVisible(False)
+            # Debug: print(f"[MetadataPanel] {len(meta.receivers)} alıcı bulundu, buton gizli.")
         
         self.belge_id_value.setText(meta.document_id or "—")
         self.sayi_value.setText(meta.document_no or "—")
@@ -376,7 +379,6 @@ class MetadataPanel(QWidget):
             self.subject_label.setText("—")
         
         self.file_tree.update_files(package)
-        self.receiver_label.setText(meta.receiver or "—")
     
     def clear_data(self):
         """Paneli temizler."""

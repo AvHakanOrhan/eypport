@@ -2,6 +2,10 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from typing import Optional, List
+try:
+    from asn1crypto import cms
+except ImportError:
+    cms = None
 from .models import EYPMetadata
 
 class EYPXmlParser:
@@ -27,9 +31,10 @@ class EYPXmlParser:
         'urn:dpt:eyazisma:schema:xsd:NihaiOzet-1',
     ]
     
-    def parse_metadata(self, extract_path: str) -> EYPMetadata:
+    def parse_metadata(self, extract_path: str, metadata: Optional[EYPMetadata] = None) -> EYPMetadata:
         """EYP paketi içindeki tüm metadata dosyalarını bulur ve parse eder."""
-        metadata = EYPMetadata()
+        if metadata is None:
+            metadata = EYPMetadata()
         
         # 0. İlişkileri Oku (_rels/.rels) - EYP 2.0 Standardı
         rels = self._parse_relationships(extract_path)
@@ -49,6 +54,14 @@ class EYPXmlParser:
         
         if core_path:
             self._parse_core_xml(core_path, metadata)
+        else:
+            # 0.2 OPC Core Properties Taraması (.psmdcp dosyaları)
+            ps_dir = os.path.join(extract_path, "package", "services", "metadata", "core-properties")
+            if os.path.isdir(ps_dir):
+                for f in os.listdir(ps_dir):
+                    if f.lower().endswith(".psmdcp"):
+                        self._parse_core_xml(os.path.join(ps_dir, f), metadata)
+                        break
 
         # 1. Ana Üstveri Dosyasını Bul
         ustveri_rel = "http://eyazisma.dpt/iliskiler/ustveri"
@@ -74,7 +87,9 @@ class EYPXmlParser:
         if not found_nihai or not os.path.exists(found_nihai):
             found_nihai = self._find_file_case_insensitive(extract_path, [
                 os.path.join("NihaiUstveri", "NihaiUstveri.xml"),
-                "nihai_ustveri.xml"
+                "nihai_ustveri.xml",
+                "nihaiustveri.xml",
+                os.path.join("Ustveri", "NihaiUstveri.xml")
             ])
 
         if found_nihai and os.path.exists(found_nihai):
@@ -234,9 +249,28 @@ class EYPXmlParser:
         try:
             tree = ET.parse(xml_path)
             root = tree.getroot()
-            subject = self._find_text(root, "subject")
-            if subject:
-                metadata.subject = subject
+            
+            # Dublin Core & OPC Tags
+            # created -> date, identifier -> doc_id, creator -> sender, subject -> subject
+            # category -> category, contentType -> content_type, version -> version, revision -> revision
+            tags_map = {
+                "created": "date",
+                "identifier": "document_id",
+                "creator": "sender",
+                "subject": "subject",
+                "category": "category",
+                "contentType": "content_type",
+                "version": "version",
+                "revision": "revision"
+            }
+            
+            for xml_tag, meta_field in tags_map.items():
+                val = self._find_text(root, xml_tag)
+                if val:
+                    # Mevcut değer boşsa veya "Belirtilmedi" ise ata
+                    current_val = getattr(metadata, meta_field, "")
+                    if not current_val or current_val == "Belirtilmedi":
+                        setattr(metadata, meta_field, val)
         except Exception:
             pass
 
@@ -247,10 +281,12 @@ class EYPXmlParser:
             paraphers = []
             for paraf_node in root.findall(".//{*}Paraf"):
                 p_info = {}
-                ad = self._find_text(paraf_node, "Parafci/Kisi/IlkAdi") or self._find_text(paraf_node, "Parafçı/Kişi/İlkAdı")
-                soyad = self._find_text(paraf_node, "Parafci/Kisi/Soyadi") or self._find_text(paraf_node, "Parafçı/Kişi/Soyadı")
+                ikinci_ad = self._find_text(paraf_node, "Parafci/Kisi/IkinciAdi") or self._find_text(paraf_node, "Parafçı/Kişi/İkinciAdı") or ""
                 if ad:
-                    p_info["name"] = f"{ad} {soyad}" if (soyad and soyad != "-") else ad
+                    full_name = ad
+                    if ikinci_ad: full_name += f" {ikinci_ad}"
+                    if soyad and soyad != "-": full_name += f" {soyad}"
+                    p_info["name"] = full_name
                 p_info["title"] = self._find_text(paraf_node, "Parafci/Kisi/Unvan") or self._find_text(paraf_node, "Parafci/Kisi/Makam") or ""
                 p_info["tckn"] = self._find_text(paraf_node, "Parafci/TCKN") or ""
                 p_info["date"] = self._find_text(paraf_node, "Zaman") or ""
@@ -264,29 +300,81 @@ class EYPXmlParser:
         try:
             tree = ET.parse(xml_path)
             root = tree.getroot()
+            
+            # 1. Genel Bilgiler
+            metadata.document_id = self._find_text(root, "BelgeId") or metadata.document_id
             metadata.date = self._find_text(root, "Tarih") or metadata.date
             metadata.subject = self._find_text(root, "Konu") or metadata.subject or ""
+            metadata.urgency = self._find_text(root, "Ivedilik") or metadata.urgency or "Normal"
+            metadata.security_category = self._find_text(root, "GuvenlikKodu") or self._find_text(root, "GüvenlikKodu") or "YOK"
             
-            # Gönderen / Olusturan Kurum
-            sender = (
-                self._find_text(root, "Olusturan/KurumKurulus/Adi") or 
-                self._find_text(root, "Olusturan/Adi") or
-                self._find_text(root, "Oluşturan/KurumKuruluş/Adı") or
-                self._find_text(root, "Kurum/Adi")
-            )
-            if sender:
-                metadata.sender = sender
-                metadata.sealer_name = sender
+            # 2. Gönderen / Olusturan Kurum
+            olusturan = root.find(".//{*}Olusturan")
+            if olusturan is not None:
+                sender = (
+                    self._find_text(olusturan, "Adi") or 
+                    self._find_text(olusturan, "KurumKurulus/Adi") or
+                    self._find_text(olusturan, "Kurum/Adi")
+                )
+                if sender:
+                    metadata.sender = sender
+                    metadata.sealer_name = sender
+                
+                metadata.kep_address = self._find_text(olusturan, "KepAdresi") or metadata.kep_address
+                metadata.sender_detsis = self._find_text(olusturan, "KKK") or self._find_text(olusturan, "KurumKurulus/KKK") or ""
+
+            # 3. Alıcı (DagitimListesi)
+            receivers = []
+            for dagitim_node in root.findall(".//{*}Dagitim"):
+                ad = self._find_text(dagitim_node, "IlkAdi") or self._find_text(dagitim_node, "İlkAdı") or self._find_text(dagitim_node, "GercekSahis/Kisi/IlkAdi")
+                soyad = self._find_text(dagitim_node, "Soyadi") or self._find_text(dagitim_node, "Soyadı") or self._find_text(dagitim_node, "GercekSahis/Kisi/Soyadi")
+                ikinci_ad = self._find_text(dagitim_node, "IkinciAdi") or self._find_text(dagitim_node, "İkinciAdı") or self._find_text(dagitim_node, "GercekSahis/Kisi/IkinciAdi") or ""
+                
+                if ad:
+                    full_name = ad
+                    if ikinci_ad: full_name += f" {ikinci_ad}"
+                    if soyad and soyad != "-": full_name += f" {soyad}"
+                    r_name = full_name
+                else:
+                    r_name = self._find_text(dagitim_node, "Adi") or \
+                             self._find_text(dagitim_node, "KurumKurulus/Adi") or \
+                             self._find_text(dagitim_node, "Kurum/Adi") or \
+                             self._find_text(dagitim_node, "TuzelSahis/Adi")
+                
+                if r_name and r_name not in receivers:
+                    receivers.append(r_name)
             
-            # Alıcı
-            receiver = (
-                self._find_text(root, "DagitimListesi/Dagitim/KurumKurulus/Adi") or 
-                self._find_text(root, "Alici/Kurum/Adi") or
-                self._find_text(root, "DagitimListesi/Dagitim/Adi") or
-                self._find_text(root, "Alıcı/Adı")
-            )
-            if receiver:
-                metadata.receiver = receiver
+            if receivers:
+                metadata.receiver = receivers[0]
+                metadata.receivers = receivers
+                
+                # İlk alıcının ek bilgilerini (varsa) sakla
+                first_node = root.find(".//{*}Dagitim")
+                if first_node is not None:
+                    metadata.receiver_tckn = self._find_text(first_node, "TCKN") or ""
+                    metadata.receiver_address = self._find_text(first_node, "Adres") or ""
+
+            # 4. İlgiler
+            interests = []
+            for ilgi_node in root.findall(".//{*}Ilgi"):
+                id_val = ""
+                id_elem = ilgi_node.find(".//{*}Id")
+                if id_elem is not None:
+                    id_val = id_elem.get("Value") or ""
+                
+                interests.append({
+                    "date": self._find_text(ilgi_node, "Tarih") or "",
+                    "no": self._find_text(ilgi_node, "BelgeNo") or "",
+                    "label": self._find_text(ilgi_node, "Ad") or "",
+                    "id": id_val
+                })
+            if interests:
+                metadata.interests = interests
+
+            # 5. SDP ve Doğrulama
+            metadata.sdp_code = self._find_text(root, "AnaSdp/Kod") or self._find_text(root, "Kod") or metadata.sdp_code
+            metadata.sdp_name = self._find_text(root, "AnaSdp/Ad") or self._find_text(root, "AnaSdp/Adi") or metadata.sdp_name
+            metadata.verification_url = self._find_text(root, "DogrulamaAdresi") or self._find_text(root, "DoğrulamaAdresi") or ""
             
             # Hazırlayan / İlgili / Olusturan Kişi / İrtibat
             for tag in ["Ilgili", "Olusturan", "Hazirlayan", "İlgili", "Oluşturan", "Irtibat", "İrtibat", "Kisi", "Kişi"]:
@@ -307,10 +395,19 @@ class EYPXmlParser:
                         self._find_text(node, "Soyadı") or 
                         self._find_text(node, "Kisi/Soyadi") or 
                         self._find_text(node, "Kişi/Soyadı") or
-                        self._find_text(node, "Soyad")
+                        self._find_text(node, "Soyad") or ""
+                    )
+                    ikinci_ad = (
+                        self._find_text(node, "IkinciAdi") or 
+                        self._find_text(node, "İkinciAdı") or 
+                        self._find_text(node, "Kisi/IkinciAdi") or 
+                        self._find_text(node, "Kişi/İkinciAdı") or ""
                     )
                     if ad:
-                        metadata.preparer_name = f"{ad} {soyad}" if (soyad and soyad != "-") else ad
+                        full_name = ad
+                        if ikinci_ad: full_name += f" {ikinci_ad}"
+                        if soyad and soyad != "-": full_name += f" {soyad}"
+                        metadata.preparer_name = full_name
                         metadata.preparer_title = (
                             self._find_text(node, "Makam") or 
                             self._find_text(node, "Unvan") or 
@@ -338,8 +435,12 @@ class EYPXmlParser:
             sayi = self._find_text(root, "BelgeNo") or self._find_text(root, "Sayi") or self._find_text(root, "Sayı")
             if sayi: metadata.document_no = sayi
             
-            imza_node = root.find(".//{*}Imza") or root.find(".//{*}Imzalayan") or root.find(".//{*}Sertifika")
-            if imza_node is not None:
+            # Tüm Imza düğümlerini ara (EYP 2.0 hiyerarşisi: BelgeImzalar/Imza)
+            imza_nodes = root.findall(".//{*}Imza")
+            if not imza_nodes:
+                imza_nodes = [root] # Fallback
+                
+            for imza_node in imza_nodes:
                 ad = (
                     self._find_text(imza_node, "IlkAdi") or 
                     self._find_text(imza_node, "İlkAdı") or 
@@ -355,15 +456,29 @@ class EYPXmlParser:
                     self._find_text(imza_node, "Imzalayan/Soyadi") or
                     self._find_text(imza_node, "Soyad")
                 )
-                if ad:
-                    metadata.signer_name = f"{ad} {soyad}" if (soyad and soyad != "-") else ad
-                metadata.signer_tckn = self._find_text(imza_node, "TCKN") or ""
-                metadata.signer_title = (
-                    self._find_text(imza_node, "Makam") or 
-                    self._find_text(imza_node, "Unvan") or 
-                    self._find_text(imza_node, "Gorev") or 
-                    self._find_text(imza_node, "Görevi") or ""
+                ikinci_ad = (
+                    self._find_text(imza_node, "IkinciAdi") or 
+                    self._find_text(imza_node, "İkinciAdı") or 
+                    self._find_text(imza_node, "Kisi/IkinciAdi") or 
+                    self._find_text(imza_node, "Imzalayan/IkinciAdi") or ""
                 )
+                if ad:
+                    full_name = ad
+                    if ikinci_ad: full_name += f" {ikinci_ad}"
+                    if soyad and soyad != "-": full_name += f" {soyad}"
+                    
+                    if not metadata.signer_name or metadata.signer_name == "Belirtilmedi":
+                        metadata.signer_name = full_name
+                        metadata.signer_tckn = self._find_text(imza_node, "TCKN") or self._find_text(imza_node, "Kisi/TCKN") or ""
+                        metadata.signer_title = (
+                            self._find_text(imza_node, "Unvan") or 
+                            self._find_text(imza_node, "Kisi/Unvan") or
+                            self._find_text(imza_node, "Makam") or 
+                            self._find_text(imza_node, "Unvan") or 
+                            self._find_text(imza_node, "Gorev") or 
+                            self._find_text(imza_node, "Görevi") or ""
+                        )
+                        break
         except Exception:
             pass
 
@@ -387,23 +502,31 @@ class EYPXmlParser:
                     self._find_text(imza_node, "Soyad") or
                     self._find_text(imza_node, "Soyadı")
                 )
+                ikinci_ad = (
+                    self._find_text(imza_node, "Imzalayan/Kisi/IkinciAdi") or 
+                    self._find_text(imza_node, "IkinciAdi") or 
+                    self._find_text(imza_node, "İmzalayan/Kişi/İkinciAdı") or ""
+                )
                 if ad:
-                    full_name = f"{ad} {soyad}" if (soyad and soyad != "-") else ad
+                    full_name = ad
+                    if ikinci_ad: full_name += f" {ikinci_ad}"
+                    if soyad and soyad != "-": full_name += f" {soyad}"
+                    
                     # Eğer mevcut signer_name boşsa bunu ana imzacı yap
                     if not metadata.signer_name:
-                         metadata.signer_name = full_name
-                         metadata.signer_title = (
-                             self._find_text(imza_node, "Makam") or 
-                             self._find_text(imza_node, "Gorev") or 
-                             self._find_text(imza_node, "Unvan") or 
-                             self._find_text(imza_node, "Görevi") or ""
-                         )
-                         metadata.signer_tckn = self._find_text(imza_node, "Imzalayan/TCKN") or self._find_text(imza_node, "TCKN") or ""
-                         metadata.date = (
-                             self._find_text(imza_node, "Tarih") or 
-                             self._find_text(imza_node, "Zaman") or 
-                             metadata.date
-                         )
+                        metadata.signer_name = full_name
+                        metadata.signer_title = (
+                            self._find_text(imza_node, "Makam") or 
+                            self._find_text(imza_node, "Gorev") or 
+                            self._find_text(imza_node, "Unvan") or 
+                            self._find_text(imza_node, "Görevi") or ""
+                        )
+                        metadata.signer_tckn = self._find_text(imza_node, "Imzalayan/TCKN") or self._find_text(imza_node, "TCKN") or ""
+                        metadata.date = (
+                            self._find_text(imza_node, "Tarih") or 
+                            self._find_text(imza_node, "Zaman") or 
+                            metadata.date
+                        )
         except Exception:
             pass
 
@@ -468,7 +591,17 @@ class EYPXmlParser:
 
     def _extract_certs_from_binary(self, data: bytes) -> list[dict]:
         """Binary CMS/PKCS7 verisinden sertifika bilgilerini çıkarır (S/MIME ve CAdES için ortak)."""
+        global cms
         if not data: return []
+        
+        # Eğer başta yüklenemediyse (runtime'da yüklendiyse) tekrar dene
+        if cms is None:
+            try:
+                from asn1crypto import cms as cms_mod
+                cms = cms_mod
+            except ImportError:
+                return []
+                
         certs_info = []
         try:
             # CMS ContentInfo olarak parse et

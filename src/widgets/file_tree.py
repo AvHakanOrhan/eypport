@@ -215,16 +215,15 @@ class FileItemWidget(QFrame):
         self.setStyleSheet("""
             QFrame#fileItemContainer {
                 background: transparent;
-                border: 1px solid transparent;
-                border-radius: 8px;
-                margin: 2px 4px;
+                border: none;
+                border-radius: 6px;
+                margin: 1px 4px;
             }
             QFrame#fileItemContainer:hover {
-                background: #E2E8F0;
+                background: #F1F5F9;
             }
             QFrame#fileItemContainer[selected="true"] {
-                background: #EFF6FF;
-                border: 1.5px solid #3B82F6;
+                background: #DBEAFE;
             }
         """)
         

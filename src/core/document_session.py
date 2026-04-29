@@ -183,7 +183,17 @@ class DocumentSession:
             s_issuer = s.get("issuer", "")
             s_org = s.get("organization", "")
             s_unit = s.get("unit", "")
-            s_date = s.get("date", meta.date)
+            s_date_raw = s.get("date", meta.date)
+            # Tarihi daha okunabilir yap (ISO formatından kurtar)
+            s_date = s_date_raw
+            if "T" in s_date_raw:
+                try:
+                    parts = s_date_raw.split("T")
+                    d_parts = parts[0].split("-")
+                    t_parts = parts[1].split(".")[0].split(":") # Saniyeden sonrasını (fraksiyonel) at
+                    s_date = f"{d_parts[2]}.{d_parts[1]}.{d_parts[0]} {t_parts[0]}:{t_parts[1]}:{t_parts[2]}"
+                except Exception: pass
+            
             # Eğer sertifika varsa title'ı ordan çekmeye çalış (EYP 2.0'da sertifika CN'si tam isimdir)
             s_title = s.get("title") or meta.signer_title or ""
             
@@ -198,7 +208,7 @@ class DocumentSession:
             <div class="sig-row">
                 <div class="sig-icon signer">İ</div>
                 <div class="sig-details">
-                    <div class="sig-name">{escape(s_name)} <span class="sig-role">Resmi İmzalayan</span></div>
+                    <div class="sig-name">{escape(s_name)}</div>
                     <div class="sig-meta">{escape(s_title)} {f"| Sertifika: {s_serial}" if s_serial else ""}</div>
                     {org_unit_html}
                     {f'<div class="sig-cert-info"><b>Makam/Sağlayıcı:</b> {escape(s_issuer)}</div>' if s_issuer else ""}
@@ -230,7 +240,7 @@ class DocumentSession:
                 <div class="sig-row">
                     <div class="sig-icon sealer">M</div>
                     <div class="sig-details">
-                        <div class="sig-name">{escape(m_name)} <span class="sig-role">Mühürleyen Makam</span></div>
+                        <div class="sig-name">{escape(m_name)}</div>
                         <div class="sig-meta">Kurumsal Mühür (CAdES-A) | Seri: {m_serial}</div>
                         {m_org_unit_html}
                         <div class="sig-cert-info"><b>Doğrulayıcı:</b> {escape(m_issuer)}</div>
@@ -245,7 +255,7 @@ class DocumentSession:
                 <div class="sig-row">
                     <div class="sig-icon sealer">M</div>
                     <div class="sig-details">
-                        <div class="sig-name">{escape(sealer_name)} <span class="sig-role">Mühürleyen Makam</span></div>
+                        <div class="sig-name">{escape(sealer_name)}</div>
                         <div class="sig-meta">Elektronik Mühür Bilgisi (XML)</div>
                     </div>
                 </div>
@@ -272,7 +282,7 @@ class DocumentSession:
                 <div class="sig-row">
                     <div class="sig-icon paraf">P</div>
                     <div class="sig-details">
-                        <div class="sig-name">{escape(p_name)} <span class="sig-role">Paraflayan</span></div>
+                        <div class="sig-name">{escape(p_name)}</div>
                         <div class="sig-meta">{escape(p_t)} {f"| Seri: {p_s}" if p_s else ""}</div>
                         {f'<div class="sig-date">{escape(p_d)}</div>' if p_d else ''}
                     </div>
@@ -297,22 +307,21 @@ class DocumentSession:
 
         # CSS
         css = """
-        body { margin: 0; padding: 30px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
+        body { margin: 0; padding: 20px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
         .container { max-width: 800px; margin: 0 auto; }
-        .card { background: white; border-radius: 16px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden; margin-bottom: 24px; }
+        .card { background: white; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden; margin-bottom: 20px; }
         
-        .card-header { background: #f8fafc; padding: 20px 24px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; }
-        .header-icon { width: 40px; height: 40px; background: #059669; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 16px; }
-        .header-text h2 { margin: 0; font-size: 18px; font-weight: 700; color: #0f172a; }
-        .header-text p { margin: 4px 0 0; font-size: 13px; color: #64748b; }
+        .card-header { background: #f8fafc; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; }
+        .header-icon { width: 36px; height: 36px; background: #059669; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 14px; }
+        .header-text h2 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
         
-        .section { padding: 24px; border-bottom: 1px solid #f1f5f9; }
+        .section { padding: 16px 20px; border-bottom: 1px solid #f1f5f9; }
         .section:last-child { border-bottom: none; }
-        .section-title { font-size: 11px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 16px; }
+        .section-title { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px; }
         
-        .sig-row { display: flex; align-items: flex-start; margin-bottom: 20px; }
+        .sig-row { display: flex; align-items: flex-start; margin-bottom: 12px; }
         .sig-row:last-child { margin-bottom: 0; }
-        .sig-icon { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; margin-right: 14px; flex-shrink: 0; }
+        .sig-icon { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; margin-right: 12px; flex-shrink: 0; }
         
         .sig-icon.signer { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
         .sig-icon.preparer { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
@@ -325,10 +334,10 @@ class DocumentSession:
         .sig-meta { font-size: 13px; color: #64748b; margin-top: 4px; }
         .sig-cert-info { font-size: 12px; color: #92400e; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; margin-top: 6px; }
         
-        .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-        .info-item { background: #f8fafc; padding: 12px 16px; border-radius: 8px; border: 1px solid #f1f5f9; }
-        .info-label { font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 4px; }
-        .info-value { font-size: 13px; font-weight: 600; color: #334155; }
+        .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+        .info-item { background: #f8fafc; padding: 10px 14px; border-radius: 6px; border: 1px solid #f1f5f9; }
+        .info-label { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 2px; }
+        .info-value { font-size: 12px; font-weight: 600; color: #334155; }
         
         .badge { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
         .badge-success { background: #ecfdf5; color: #065f46; }
@@ -338,7 +347,7 @@ class DocumentSession:
         
         html = f"""
         <!DOCTYPE html>
-        <html>
+        <html lang="tr">
         <head>
             <meta charset="utf-8">
             <style>{css}</style>
@@ -349,28 +358,30 @@ class DocumentSession:
                     <div class="card-header">
                         <div class="header-icon">{shield_svg}</div>
                         <div class="header-text">
-                            <h2>Paraf, İmza ve Mühür Bilgileri</h2>
-                            <p>E-Yazışma Paketi (EYP 2.0) Hukuki Doğrulama Detayları</p>
+                            <h2>Belgedeki İmza ve Mühür bilgileri</h2>
+                            <p>E-Yazışma Paketi (EYP 2.0) Detayları</p>
                         </div>
                     </div>
                     
                     <!-- İmzalayan Yetkililer -->
                     <div class="section">
-                        <div class="section-title">Resmi İmzalayan Yetkililer</div>
+                        <div class="section-title">Belgeyi İmzalayan</div>
                         {signers_html}
                     </div>
 
                     <!-- Kurum Mührü -->
                     <div class="section">
-                        <div class="section-title">Kurumsal Mühür</div>
+                        <div class="section-title">Elektronik Mühür</div>
                         {sealer_html}
                     </div>
                     
                     <!-- Paraflayanlar -->
+                    {f"""
                     <div class="section">
-                        <div class="section-title">Paraf Akışı</div>
+                        <div class="section-title">Belgedeki Paraflar</div>
                         {paraf_rows}
                     </div>
+                    """ if all_paraphers else ""}
 
                     <!-- Hazırlayan -->
                     <div class="section">
@@ -378,7 +389,7 @@ class DocumentSession:
                         <div class="sig-row">
                             <div class="sig-icon preparer">H</div>
                             <div class="sig-details">
-                                <div class="sig-name">{escape(preparer)} <span class="sig-role">Hazırlayan / İlgili</span></div>
+                                <div class="sig-name">{escape(preparer)}</div>
                                 <div class="sig-meta">{escape(p_title)} {f"| TCKN: {escape(p_tckn)}" if p_tckn else ""}</div>
                             </div>
                         </div>
@@ -391,6 +402,14 @@ class DocumentSession:
                             <div class="info-item">
                                 <div class="info-label">KEP Adresi</div>
                                 <div class="info-value">{escape(kep)}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">DETSİS No (KKK)</div>
+                                <div class="info-value">{escape(meta.sender_detsis or "Belirtilmedi")}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Güvenlik Derecesi</div>
+                                <div class="info-value" style="color: {'#dc2626' if meta.security_category != 'YOK' else '#334155'}">{escape(meta.security_category)}</div>
                             </div>
                             <div class="info-item">
                                 <div class="info-label">Paket Versiyonu</div>
@@ -408,8 +427,9 @@ class DocumentSession:
                     </div>
                 </div>
                 
-                <div style="text-align: center;">
+                <div style="text-align: center; margin-top: 15px;">
                     <div class="badge badge-success">✓ Bu belge elektronik olarak imzalanmış ve bütünlüğü doğrulanmıştır.</div>
+                    {f'<div style="margin-top: 12px;"><a href="{escape(meta.verification_url)}" style="color: #2563eb; font-size: 13px; font-weight: 700; text-decoration: none; border: 1px solid #bfdbfe; padding: 6px 16px; border-radius: 8px; background: white;">Belgeyi Doğrula (e-Devlet)</a></div>' if meta.verification_url else ""}
                 </div>
             </div>
         </body>

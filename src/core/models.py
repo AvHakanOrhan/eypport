@@ -73,6 +73,17 @@ class EYPMetadata:
     
     # Ek Bilgiler
     kep_address: str = ""                    # KEP adresi
+    category: str = ""                       # Kategori (ör: RESMIYAZISMA)
+    content_type: str = ""                   # İçerik Tipi (ör: application/eyazisma)
+    revision: str = ""                       # Revizyon / Teknik Bilgi
+    
+    interests: list[dict] = field(default_factory=list)  # İlgiler [{date, no, label, id}]
+    sdp_code: str = ""                       # SDP Kodu
+    sdp_name: str = ""                       # SDP Adı
+    verification_url: str = ""                # Doğrulama Adresi
+    security_category: str = "YOK"           # Güvenlik Kodu (YOK, KİŞİYE ÖZEL vb.)
+    receiver_tckn: str = ""                  # Alıcı TCKN
+    receiver_address: str = ""               # Alıcı Adresi
     
     # Dava Bilgileri (dava.xml'den - UYAP paketleri)
     dava_dosya_no: str = ""                  # Dosya No (ör: 2026/503)

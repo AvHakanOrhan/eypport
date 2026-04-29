@@ -12,7 +12,7 @@ from typing import Optional
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-    QSplitter, QFileDialog, QMessageBox, QApplication
+    QSplitter, QFileDialog, QMessageBox, QApplication, QStackedWidget
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QIcon
@@ -467,12 +467,15 @@ class EypPortApp(QMainWindow):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
         
+        self.viewer_stack = QStackedWidget()
         self.viewer_panel = ViewerPanel()
         self.welcome_panel = WelcomePanel()
         
-        right_layout.addWidget(self.welcome_panel)
-        right_layout.addWidget(self.viewer_panel)
-        self.viewer_panel.setVisible(False)
+        self.viewer_stack.addWidget(self.welcome_panel)
+        self.viewer_stack.addWidget(self.viewer_panel)
+        self.viewer_stack.setCurrentWidget(self.welcome_panel)
+        
+        right_layout.addWidget(self.viewer_stack)
         
         content_layout.addWidget(right_side, 1)
         main_layout.addWidget(content_widget, 1)
@@ -625,8 +628,7 @@ class EypPortApp(QMainWindow):
         self.setWindowTitle(f"{self.APP_TITLE} — {package.file_name}{version_suffix}")
         
         self.metadata_panel.update_data(package)
-        self.welcome_panel.setVisible(False)
-        self.viewer_panel.setVisible(True)
+        self.viewer_stack.setCurrentWidget(self.viewer_panel)
         
         if package.main_document:
             self.viewer_panel.open_document(package.main_document, package)
@@ -662,10 +664,7 @@ class EypPortApp(QMainWindow):
     
     def _on_file_selected(self, attachment: EYPAttachment):
         """Metadata panelinden dosya seçildiğinde."""
-        # Not: EYP açma mantığı artık FileTree içinde "Expand" (Açılma) şeklinde olacak.
-        # Burada sadece belge görüntüleme yapılır.
-        self.welcome_panel.setVisible(False)
-        self.viewer_panel.setVisible(True)
+        self.viewer_stack.setCurrentWidget(self.viewer_panel)
         self.viewer_panel.open_document(attachment, self._current_package)
             
     def _on_zoom_changed(self, value: int):
@@ -797,8 +796,7 @@ class EypPortApp(QMainWindow):
             self.viewer_panel._close_tab(idx)
             
             if not self.viewer_panel.has_tabs:
-                self.viewer_panel.setVisible(False)
-                self.welcome_panel.setVisible(True)
+                self.viewer_stack.setCurrentWidget(self.welcome_panel)
     
     def _toggle_fullscreen(self):
         """Tam ekran geçişi."""

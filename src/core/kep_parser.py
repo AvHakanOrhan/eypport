@@ -31,7 +31,14 @@ class KEPParser:
             meta = EYPMetadata()
             meta.version = "EML"
             meta.sender = str(msg.get('from', ''))
-            meta.receiver = str(msg.get('to', ''))
+            to_list = msg.get_all('to', [])
+            cc_list = msg.get_all('cc', [])
+            all_receivers = []
+            for r in (to_list + cc_list):
+                if r: all_receivers.extend([x.strip() for x in str(r).split(",")])
+            
+            meta.receivers = all_receivers
+            meta.receiver = all_receivers[0] if all_receivers else str(msg.get('to', ''))
             meta.subject = str(msg.get('subject', ''))
             meta.date = str(msg.get('date', ''))
             meta.document_id = str(msg.get('message-id', ''))

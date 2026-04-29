@@ -17,8 +17,11 @@ from PySide6.QtWidgets import (
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
 )
-from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer
-from PySide6.QtGui import QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QPageLayout, QPageSize, QGuiApplication
+from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer, QUrl
+from PySide6.QtGui import (
+    QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, 
+    QPageLayout, QPageSize, QGuiApplication, QDesktopServices
+)
 from PySide6.QtPrintSupport import QPrinter
 
 from ..core.document_session import DocumentSession
@@ -29,10 +32,19 @@ from ..utils.lucide_icons import get_icon, get_pixmap
 # Optional: QtWebEngine for HTML/UDF support
 try:
     from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWebEngineCore import QWebEngineSettings
+    from PySide6.QtWebEngineCore import QWebEngineSettings, QWebEnginePage
     WEBENGINE_AVAILABLE = True
 except ImportError:
     WEBENGINE_AVAILABLE = False
+
+
+class ExternalWebPage(QWebEnginePage):
+    """Linklere tıklandığında sistem tarayıcısında açılmasını sağlayan özel sayfa."""
+    def acceptNavigationRequest(self, url: QUrl, _type: QWebEnginePage.NavigationType, isMainFrame: bool) -> bool:
+        if _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
+            QDesktopServices.openUrl(url)
+            return False
+        return super().acceptNavigationRequest(url, _type, isMainFrame)
 
 
 class PDFGraphicsView(QGraphicsView):
@@ -200,7 +212,7 @@ class DocumentTab(QWidget):
                 
                 body = msg.get_body(preferencelist=('html', 'plain'))
                 if body:
-                    self.session.is_html = True # Header eklediğimiz için artık her zaman HTML modunda gösterelim
+                    self.session.category = 'html' # Header eklediğimiz için artık her zaman HTML modunda gösterelim
                     content = body.get_content()
                     if body.get_content_type() == 'text/plain':
                         # Plain text'i HTML'e çevir
@@ -211,9 +223,9 @@ class DocumentTab(QWidget):
                     self.session._text_content = header_html + "<p style='padding:20px; color:#64748b;'>Bu iletide görüntülenebilir bir metin içeriği bulunamadı.</p>"
             except Exception as e:
                 self.session._text_content = f"İleti okuma hatası: {str(e)}"
-            self.session.is_text = not self.session.is_html
-            self.session.is_pdf = False
-            self.session.is_visual = False
+            
+            # Kategori güncellemesi is_text, is_pdf vb. özelliklerini otomatik yansıtır
+            self.session.category = 'html' if self.session.is_html else 'text'
             
         self._load_content()
     
@@ -256,6 +268,7 @@ class DocumentTab(QWidget):
             if self.session.is_html or self.session.is_udf or self.session.is_signature or self.session.is_sig_card or (self.session.is_xml and self.session.is_dava_xml):
                 if WEBENGINE_AVAILABLE:
                     self.web_view = QWebEngineView()
+                    self.web_view.setPage(ExternalWebPage(self.web_view))
                     self.web_view.loadStarted.connect(self._on_web_load_started)
                     self.web_view.loadFinished.connect(self._on_web_load_finished)
                     

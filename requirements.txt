@@ -3,3 +3,4 @@ Pillow>=10.0.0
 pypdfium2>=4.0.0
 img2pdf>=0.4.4
 reportlab>=4.0.0
+asn1crypto>=1.5.0

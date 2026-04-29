@@ -76,7 +76,20 @@ class EYPHandler:
             package.package_type = "kep"
             package.metadata = self._kep_parser.parse_eml_file(eyp_path, str(extract_path))
             
-            # EML içindeki EYP'den de veri çekmeye çalış (Varsa üstüne yazar veya tamamlar)
+            # EML içindeki EYP veya ZIP paketlerini bul ve içindeki metadatayı da çek
+            for f in os.listdir(extract_path):
+                if f.lower().endswith('.eyp') or f.lower().endswith('.zip'):
+                    try:
+                        inner_path = os.path.join(extract_path, f)
+                        inner_extract = os.path.join(extract_path, f"_inner_{f}")
+                        if zipfile.is_zipfile(inner_path):
+                            with zipfile.ZipFile(inner_path, 'r') as inner_zip:
+                                inner_zip.extractall(inner_extract)
+                            # İç paketin metadatasını mevcut metadata ile birleştir
+                            self._xml_parser.parse_metadata(inner_extract, package.metadata)
+                    except Exception: pass
+
+            # EML direkt XML barındırıyorsa (üstveri.xml vb.) onları da işle
             try:
                 self._xml_parser.parse_metadata(str(extract_path), package.metadata)
             except Exception: pass
@@ -154,9 +167,28 @@ class EYPHandler:
     
     def _categorize_files(self, package: EYPPackage, extract_path: str):
         """Paket içindeki dosyaları ana belge ve eklere ayırır."""
+        seen_filenames = set()
         
         for root, dirs, files in os.walk(extract_path):
+            # _inner_ ile başlayan dizinleri (EML içindeki paketler) atla.
+            # Bunlar ağaç yapısında hiyerarşik olarak gösterileceği için ana listede mükerrerlik yaratmasın.
+            if "_inner_" in root:
+                continue
+                
             for file_name in files:
+                lower_name = file_name.lower()
+                
+                # 1. Teknik dosyaları gizle (XML, IMZ, PSMDCP, RELS vb.)
+                # Bunlar zaten kartta/üstveride gösteriliyor
+                hide_exts = ['.xml', '.imz', '.psmdcp', '.rels', '.p7s', '.psmdcp']
+                if any(lower_name.endswith(ext) for ext in hide_exts):
+                    continue
+                
+                # 2. Mükerrer dosya kontrolü (Özellikle EML içindeki EYP'ler için)
+                if lower_name in seen_filenames:
+                    continue
+                seen_filenames.add(lower_name)
+
                 full_path = os.path.join(root, file_name)
                 rel_path = os.path.relpath(full_path, extract_path)
                 
