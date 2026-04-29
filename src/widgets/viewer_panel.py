@@ -15,12 +15,13 @@ from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTabWidget, QTabBar,
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
-    QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser
+    QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser,
+    QDialog, QSlider, QFileDialog, QDoubleSpinBox
 )
 from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer, QUrl
 from PySide6.QtGui import (
     QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, 
-    QPageLayout, QPageSize, QGuiApplication, QDesktopServices
+    QPageLayout, QPageSize, QGuiApplication, QDesktopServices, QTransform
 )
 from PySide6.QtPrintSupport import QPrinter
 
@@ -168,6 +169,112 @@ class PDFGraphicsView(QGraphicsView):
         """Görünümü temizler."""
         self._scene.clear()
         self._pixmap_item = None
+
+
+class OverlayDebugDialog(QDialog):
+    """Reference image + HTML snapshot overlay debug tool."""
+
+    def __init__(self, html_snapshot: QPixmap, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Overlay Debug")
+        self.resize(1200, 800)
+        self._html_pixmap = html_snapshot
+        self._ref_pixmap = QPixmap()
+        self._setup_ui()
+        self._apply_transforms()
+
+    def _setup_ui(self):
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(8)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        root.addLayout(controls)
+
+        self.btn_load_ref = QPushButton("Referans PNG Aç")
+        self.btn_load_ref.clicked.connect(self._select_reference_image)
+        controls.addWidget(self.btn_load_ref)
+
+        controls.addWidget(QLabel("Opacity"))
+        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.opacity_slider.setRange(0, 100)
+        self.opacity_slider.setValue(35)
+        self.opacity_slider.valueChanged.connect(self._apply_transforms)
+        self.opacity_slider.setFixedWidth(150)
+        controls.addWidget(self.opacity_slider)
+
+        controls.addWidget(QLabel("Scale"))
+        self.scale_spin = QDoubleSpinBox()
+        self.scale_spin.setRange(0.5, 2.0)
+        self.scale_spin.setSingleStep(0.01)
+        self.scale_spin.setDecimals(2)
+        self.scale_spin.setValue(1.0)
+        self.scale_spin.valueChanged.connect(self._apply_transforms)
+        controls.addWidget(self.scale_spin)
+
+        controls.addWidget(QLabel("Offset X"))
+        self.offset_x = QSlider(Qt.Orientation.Horizontal)
+        self.offset_x.setRange(-500, 500)
+        self.offset_x.setValue(0)
+        self.offset_x.valueChanged.connect(self._apply_transforms)
+        self.offset_x.setFixedWidth(180)
+        controls.addWidget(self.offset_x)
+
+        controls.addWidget(QLabel("Offset Y"))
+        self.offset_y = QSlider(Qt.Orientation.Horizontal)
+        self.offset_y.setRange(-500, 500)
+        self.offset_y.setValue(0)
+        self.offset_y.valueChanged.connect(self._apply_transforms)
+        self.offset_y.setFixedWidth(180)
+        controls.addWidget(self.offset_y)
+        controls.addStretch()
+
+        self.view = QGraphicsView()
+        self.view.setRenderHints(self.view.renderHints() | QPainter.RenderHint.SmoothPixmapTransform)
+        self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.view.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.view.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
+        root.addWidget(self.view, 1)
+
+        self.scene = QGraphicsScene(self)
+        self.view.setScene(self.scene)
+
+        self.ref_item = QGraphicsPixmapItem()
+        self.html_item = QGraphicsPixmapItem(self._html_pixmap)
+        self.scene.addItem(self.ref_item)
+        self.scene.addItem(self.html_item)
+
+    def _select_reference_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Referans Görsel Seç",
+            "",
+            "Image Files (*.png *.jpg *.jpeg *.bmp *.webp)"
+        )
+        if not path:
+            return
+        ref = QPixmap(path)
+        if ref.isNull():
+            return
+        self._ref_pixmap = ref
+        self.ref_item.setPixmap(self._ref_pixmap)
+        self.scene.setSceneRect(self.scene.itemsBoundingRect())
+        self._apply_transforms()
+        self.view.fitInView(self.scene.itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def _apply_transforms(self):
+        alpha = max(0.0, min(1.0, self.opacity_slider.value() / 100.0))
+        self.html_item.setOpacity(alpha)
+
+        scale = self.scale_spin.value()
+        tx = self.offset_x.value()
+        ty = self.offset_y.value()
+        t = QTransform()
+        t.translate(tx, ty)
+        t.scale(scale, scale)
+        self.html_item.setTransform(t)
+        self.scene.setSceneRect(self.scene.itemsBoundingRect())
 
 
 class DocumentTab(QWidget):
@@ -419,6 +526,28 @@ class DocumentTab(QWidget):
             open_layout.addWidget(open_label)
 
             layout.addWidget(open_container)
+
+            # Overlay Debug
+            overlay_container = QWidget()
+            overlay_layout = QVBoxLayout(overlay_container)
+            overlay_layout.setContentsMargins(0, 0, 0, 0)
+            overlay_layout.setSpacing(4)
+
+            overlay_btn = QPushButton()
+            overlay_btn.setFixedSize(48, 48)
+            overlay_btn.setIcon(get_icon("layers", "#475569", 24))
+            overlay_btn.setIconSize(QSize(24, 24))
+            overlay_btn.setObjectName("udfSideButton")
+            overlay_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            overlay_btn.clicked.connect(self._open_overlay_debug)
+            overlay_layout.addWidget(overlay_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+            overlay_label = QLabel("Overlay\nDebug")
+            overlay_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            overlay_label.setStyleSheet(label_style)
+            overlay_layout.addWidget(overlay_label)
+
+            layout.addWidget(overlay_container)
 
         # 4. PDF için Adobe Acrobat
         if self.session.is_pdf:
@@ -807,6 +936,16 @@ class DocumentTab(QWidget):
         clipboard = QGuiApplication.clipboard()
         if clipboard:
             clipboard.setText(self.session.file_path)
+
+    def _open_overlay_debug(self):
+        """Open overlay dialog to compare HTML render with reference image."""
+        if not hasattr(self, 'web_view') or not self.web_view:
+            return
+        html_snapshot = self.web_view.grab()
+        if html_snapshot.isNull():
+            return
+        dialog = OverlayDebugDialog(html_snapshot, self)
+        dialog.exec()
     
     def set_zoom(self, percent: int):
         """Zoom seviyesini ayarlar."""

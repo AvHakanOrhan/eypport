@@ -8,6 +8,7 @@ Tüm widget'ları birleştirir ve sinyal/slot bağlantılarını kurar.
 """
 
 import os
+import zipfile
 from typing import Optional
 
 from PySide6.QtWidgets import (
@@ -541,6 +542,52 @@ class EypPortApp(QMainWindow):
     # ═══════════════════════════════════════════════════════════
     # DOSYA İŞLEMLERİ
     # ═══════════════════════════════════════════════════════════
+
+    def _classify_input_file(self, file_path: str) -> tuple[str, str]:
+        """
+        Açılmak istenen dosyayı hızlıca sınıflandırır.
+        Dönen tipler: 'udf', 'package', 'unsupported'
+        """
+        if not os.path.isfile(file_path):
+            return "unsupported", "Dosya bulunamadı."
+
+        lower = file_path.lower()
+        if lower.endswith(".udf"):
+            return "udf", ""
+        if lower.endswith((".eyp", ".eml", ".imz")):
+            return "package", ""
+
+        if lower.endswith(".zip"):
+            if is_udf_like_zip(file_path):
+                return "udf", ""
+            if self._is_probable_eyp_zip(file_path):
+                return "package", ""
+            return "unsupported", "Bu ZIP dosyası EYP/UDF paket yapısına benzemiyor."
+
+        return "unsupported", "Sadece EYP/EML/IMZ/UDF (ve uyumlu ZIP) dosyaları açılabilir."
+
+    def _is_probable_eyp_zip(self, file_path: str) -> bool:
+        """ZIP içeriğinde EYP/KEP paket işaretleri var mı hızlıca kontrol eder."""
+        if not zipfile.is_zipfile(file_path):
+            return False
+        try:
+            with zipfile.ZipFile(file_path, "r") as zf:
+                basenames = {
+                    os.path.basename(name.lower().replace("\\", "/"))
+                    for name in zf.namelist()
+                    if not name.endswith("/")
+                }
+        except Exception:
+            return False
+
+        markers = {
+            "paketozeti.xml",
+            "ustveri.xml",
+            "nihai_ustveri.xml",
+            "ana_evrak.html",
+            "ana_evrak.pdf",
+        }
+        return bool(basenames.intersection(markers))
     
     def _open_file_dialog(self):
         """Dosya seçme diyaloğu."""
@@ -560,17 +607,23 @@ class EypPortApp(QMainWindow):
         if file_path:
             self._settings.settings.last_open_directory = os.path.dirname(file_path)
             self._settings.save()
-            if is_udf_like_zip(file_path):
+            file_kind, reason = self._classify_input_file(file_path)
+            if file_kind == "udf":
                 self._open_udf_file(file_path)
-            else:
+            elif file_kind == "package":
                 self._open_package(file_path)
+            else:
+                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
 
     def _open_any_file(self, file_path: str):
         """Desteklenen dosya tipini uygun açma akışına yönlendirir."""
-        if is_udf_like_zip(file_path):
+        file_kind, reason = self._classify_input_file(file_path)
+        if file_kind == "udf":
             self._open_udf_file(file_path)
-        else:
+        elif file_kind == "package":
             self._open_package(file_path)
+        else:
+            QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
 
     def _open_udf_dialog(self):
         """Tek UDF dosyası seçme diyaloğu."""
@@ -587,7 +640,11 @@ class EypPortApp(QMainWindow):
             self._settings.settings.last_open_directory = os.path.dirname(file_paths[0])
             self._settings.save()
             for file_path in file_paths:
-                self._open_udf_file(file_path)
+                file_kind, reason = self._classify_input_file(file_path)
+                if file_kind == "udf":
+                    self._open_udf_file(file_path)
+                else:
+                    QMessageBox.warning(self, "Desteklenmeyen UDF", reason)
 
     def _open_udf_file(self, file_path: str):
         """Tek başına duran UDF dosyasını görüntüleyiciye açar."""
@@ -645,6 +702,11 @@ class EypPortApp(QMainWindow):
     def _open_package(self, file_path: str):
         """EYP paketini açar ve UI'ı günceller."""
         try:
+            file_kind, reason = self._classify_input_file(file_path)
+            if file_kind != "package":
+                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
+                return
+
             self.status_bar.set_signature_status("Paket açılıyor...", None)
             QApplication.processEvents()
             
@@ -812,8 +874,9 @@ class EypPortApp(QMainWindow):
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                path = url.toLocalFile().lower()
-                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.eml') or path.endswith('.udf'):
+                path = url.toLocalFile()
+                file_kind, _ = self._classify_input_file(path)
+                if file_kind in ("udf", "package"):
                     event.acceptProposedAction()
                     return
         event.ignore()
@@ -823,16 +886,17 @@ class EypPortApp(QMainWindow):
         for url in event.mimeData().urls():
             file_path = url.toLocalFile()
             if os.path.isfile(file_path):
-                ext = file_path.lower()
-                if is_udf_like_zip(file_path):
+                file_kind, reason = self._classify_input_file(file_path)
+                if file_kind == "udf":
                     self._open_udf_file(file_path)
                     opened_udf = True
                     continue
-                if ext.endswith('.eyp') or ext.endswith('.zip') or ext.endswith('.eml'):
+                if file_kind == "package":
                     if opened_udf:
                         continue
                     self._open_package(file_path)
                     break
+                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
     
     # ═══════════════════════════════════════════════════════════
     # PENCERE YAŞAM DÖNGÜSÜ

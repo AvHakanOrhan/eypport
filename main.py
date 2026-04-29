@@ -9,6 +9,19 @@ import sys
 import os
 
 
+def _install_qt_message_filter():
+    """Suppress known benign Qt font warnings."""
+    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
+
+    def _handler(mode, context, message):
+        # Qt occasionally emits this warning on Windows even when app fonts are valid.
+        if mode == QtMsgType.QtWarningMsg and "QFont::setPointSize: Point size <= 0" in message:
+            return
+        print(message, file=sys.stderr)
+
+    qInstallMessageHandler(_handler)
+
+
 def main():
     # ── Windows AppUserModelID (görev çubuğu ikon ayrıştırma) ──
     try:
@@ -33,6 +46,7 @@ def main():
     app.setApplicationName("EypPort")
     app.setApplicationVersion("1.0.0")
     app.setOrganizationName("EypPort")
+    _install_qt_message_filter()
     
     # ── WebEngine Ön-Yükleme (UDF açılış hızını artırmak için) ──
     try:

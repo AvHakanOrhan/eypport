@@ -6,6 +6,7 @@ Her açık sekme için bir DocumentSession örneği.
 """
 
 import os
+import io
 import re
 import string
 import struct
@@ -37,7 +38,10 @@ class UDFRenderContext:
     list_format_overrides: dict[str, str] = field(default_factory=dict)
     pending_list_format: str = ""
     plain_tab_continuation_indent_px: float = 0.0
+    shared_colon_column_px: float = 0.0
     list_continuation_left_indent: float = 0.0
+    current_section_tag: str = ""
+    current_section_start_page: int = 1
 
 
 @dataclass
@@ -65,6 +69,8 @@ class DocumentSession:
     DISPLAY_CACHE_MAX = 40
     PRINT_CACHE_MAX = 48
     UDF_FONT_SCALE = 1.0
+    UDF_LAYOUT_DEBUG = os.getenv("EYP_UDF_LAYOUT_DEBUG", "0").strip().lower() in {"1", "true", "yes", "on"}
+    UDF_PAGE_BOTTOM_GUARD_PX = 8.0
     
     def __init__(self, attachment: EYPAttachment, package: EYPPackage):
         # Belge bilgileri
@@ -83,6 +89,8 @@ class DocumentSession:
         self.rotation: int = 0          # 0, 90, 180, 270
         self.fit_mode: str = "width"    # "width", "height", "page", "none"
         self._udf_padding_px: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+        self._udf_header_offset_px: float = self._pt_to_px(20.0)
+        self._udf_footer_offset_px: float = self._pt_to_px(20.0)
         
         # PDF Renderer
         self._pdf_renderer: Optional[PDFRenderer] = None
@@ -307,21 +315,25 @@ class DocumentSession:
 
         # CSS
         css = """
-        body { margin: 0; padding: 20px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
+        body { margin: 0; padding: 14px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
         .container { max-width: 800px; margin: 0 auto; }
-        .card { background: white; border-radius: 12px; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); overflow: hidden; margin-bottom: 20px; }
+        .card { background: white; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07); overflow: hidden; margin-bottom: 10px; }
         
-        .card-header { background: #f8fafc; padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; }
-        .header-icon { width: 36px; height: 36px; background: #059669; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 14px; }
+        .card-header { background: #f8fafc; padding: 12px 14px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+        .header-main { display: flex; align-items: center; min-width: 0; flex: 1; }
+        .header-icon { width: 32px; height: 32px; background: #059669; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 10px; flex-shrink: 0; }
         .header-text h2 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
+        .header-text p { margin: 2px 0 0 0; font-size: 12px; color: #64748b; }
+        .header-meta { text-align: right; flex-shrink: 0; }
+        .verify-link { display: inline-block; margin-top: 6px; color: #2563eb; font-size: 12px; font-weight: 700; text-decoration: none; border: 1px solid #bfdbfe; padding: 4px 10px; border-radius: 8px; background: white; }
         
-        .section { padding: 16px 20px; border-bottom: 1px solid #f1f5f9; }
+        .section { padding: 11px 14px; border-bottom: 1px solid #f1f5f9; }
         .section:last-child { border-bottom: none; }
-        .section-title { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px; }
+        .section-title { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
         
-        .sig-row { display: flex; align-items: flex-start; margin-bottom: 12px; }
+        .sig-row { display: flex; align-items: flex-start; margin-bottom: 8px; }
         .sig-row:last-child { margin-bottom: 0; }
-        .sig-icon { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; margin-right: 12px; flex-shrink: 0; }
+        .sig-icon { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; margin-right: 9px; flex-shrink: 0; }
         
         .sig-icon.signer { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
         .sig-icon.preparer { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
@@ -329,13 +341,13 @@ class DocumentSession:
         .sig-icon.sealer { background: #fffbeb; color: #d97706; border: 1px solid #fef3c7; }
         
         .sig-details { flex: 1; }
-        .sig-name { font-size: 15px; font-weight: 700; color: #1e293b; }
+        .sig-name { font-size: 14px; font-weight: 700; color: #1e293b; }
         .sig-role { font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
-        .sig-meta { font-size: 13px; color: #64748b; margin-top: 4px; }
+        .sig-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
         .sig-cert-info { font-size: 12px; color: #92400e; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; margin-top: 6px; }
         
-        .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-        .info-item { background: #f8fafc; padding: 10px 14px; border-radius: 6px; border: 1px solid #f1f5f9; }
+        .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+        .info-item { background: #f8fafc; padding: 8px 10px; border-radius: 6px; border: 1px solid #f1f5f9; }
         .info-label { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 2px; }
         .info-value { font-size: 12px; font-weight: 600; color: #334155; }
         
@@ -356,10 +368,16 @@ class DocumentSession:
             <div class="container">
                 <div class="card">
                     <div class="card-header">
-                        <div class="header-icon">{shield_svg}</div>
-                        <div class="header-text">
-                            <h2>Belgedeki İmza ve Mühür bilgileri</h2>
-                            <p>E-Yazışma Paketi (EYP 2.0) Detayları</p>
+                        <div class="header-main">
+                            <div class="header-icon">{shield_svg}</div>
+                            <div class="header-text">
+                                <h2>Belgedeki İmza ve Mühür bilgileri</h2>
+                                <p>E-Yazışma Paketi (EYP 2.0) Detayları</p>
+                            </div>
+                        </div>
+                        <div class="header-meta">
+                            <div class="badge badge-success">✓ Bu belge elektronik olarak imzalanmış ve bütünlüğü doğrulanmıştır.</div>
+                            {f'<div><a class="verify-link" href="{escape(meta.verification_url)}">Belgeyi Doğrula (e-Devlet)</a></div>' if meta.verification_url else ""}
                         </div>
                     </div>
                     
@@ -427,10 +445,6 @@ class DocumentSession:
                     </div>
                 </div>
                 
-                <div style="text-align: center; margin-top: 15px;">
-                    <div class="badge badge-success">✓ Bu belge elektronik olarak imzalanmış ve bütünlüğü doğrulanmıştır.</div>
-                    {f'<div style="margin-top: 12px;"><a href="{escape(meta.verification_url)}" style="color: #2563eb; font-size: 13px; font-weight: 700; text-decoration: none; border: 1px solid #bfdbfe; padding: 6px 16px; border-radius: 8px; background: white;">Belgeyi Doğrula (e-Devlet)</a></div>' if meta.verification_url else ""}
-                </div>
             </div>
         </body>
         </html>
@@ -979,6 +993,16 @@ class DocumentSession:
         if zipfile.is_zipfile(self.file_path):
             return self._get_udf_zip_preview()
 
+        try:
+            with open(self.file_path, "rb") as f:
+                raw_data = f.read()
+        except Exception:
+            raw_data = b""
+
+        recovered_zip_preview = self._get_udf_zip_preview_from_bytes(raw_data)
+        if recovered_zip_preview:
+            return recovered_zip_preview
+
         recovered_content_xml = self._recover_udf_local_zip_content_xml()
         if recovered_content_xml:
             preview = self._render_udf_content_xml_preview(recovered_content_xml)
@@ -1024,6 +1048,16 @@ class DocumentSession:
             return ""
 
         if not zipfile.is_zipfile(self.file_path):
+            try:
+                with open(self.file_path, "rb") as f:
+                    raw_data = f.read()
+            except Exception:
+                raw_data = b""
+
+            recovered_html = self._render_udf_html_from_zip_bytes(raw_data)
+            if recovered_html:
+                return recovered_html
+
             recovered_content_xml = self._recover_udf_local_zip_content_xml()
             if recovered_content_xml:
                 cdata_preview = self._extract_udf_cdata_from_xml(recovered_content_xml)
@@ -1137,6 +1171,112 @@ class DocumentSession:
         except Exception as e:
             return f"UDF ZIP Ã¶nizleme hatasÄ±: {e}"
 
+    def _render_udf_html_from_zip_bytes(self, data: bytes) -> str:
+        """Raw binary icindeki gomulu ZIP'ten UDF HTML üretmeyi dener."""
+        if not data:
+            return ""
+        start = data.find(b"PK\x03\x04")
+        if start < 0:
+            return ""
+        try:
+            with zipfile.ZipFile(io.BytesIO(data[start:]), "r") as zf:
+                return self._render_udf_html_from_zip(zf)
+        except Exception:
+            return ""
+
+    def _render_udf_html_from_zip(self, zf: zipfile.ZipFile) -> str:
+        """Acik ZIP handle uzerinden UDF HTML üretir."""
+        info = self._inspect_udf_package(zf)
+
+        if info.profile == "content_xml" and info.content_xml_name:
+            content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
+            if content_xml and not content_xml.startswith("Error:"):
+                cdata_preview = self._extract_udf_cdata_from_xml(content_xml)
+                if cdata_preview and cdata_preview.lstrip().lower().startswith(r"{\rtf"):
+                    rtf_html = self._rtf_to_html(cdata_preview)
+                    return rtf_html if rtf_html else self._wrap_html_pre(cdata_preview)
+                root, cdata_text, parse_warning = self._parse_udf_content_xml(content_xml)
+                if root is None:
+                    fallback_text = cdata_text or self.get_udf_content()
+                    if parse_warning and cdata_text:
+                        fallback_text = f"{parse_warning}\n\n{fallback_text}"
+                    return self._wrap_html_pre(fallback_text)
+                context = UDFRenderContext(
+                    cdata_text=(cdata_text or self._extract_content_cdata(root)),
+                    images=self._extract_udf_images(zf),
+                    document_properties=self._extract_udf_document_properties(zf),
+                    signer_names=self._extract_udf_signer_names(zf),
+                    styles=self._extract_udf_styles(root),
+                )
+                rendered_html = self._render_udf_document_html(root, context)
+                if parse_warning:
+                    return self._inject_udf_parse_warning(rendered_html, parse_warning)
+                return rendered_html
+
+        if info.profile == "pdf" and info.pdf_name:
+            return self._render_embedded_pdf_html(zf, info)
+
+        if info.profile == "docx" and info.docx_name:
+            return self._render_embedded_docx_html(zf, info)
+
+        return self._render_udf_container_summary_html(zf, info)
+
+    def _get_udf_zip_preview_from_bytes(self, data: bytes) -> str:
+        """Raw binary icindeki gömülü ZIP'ten metin önizleme üretmeyi dener."""
+        if not data:
+            return ""
+        start = data.find(b"PK\x03\x04")
+        if start < 0:
+            return ""
+        try:
+            with zipfile.ZipFile(io.BytesIO(data[start:]), "r") as zf:
+                return self._get_udf_zip_preview_from_zip(zf)
+        except Exception:
+            return ""
+
+    def _get_udf_zip_preview_from_zip(self, zf: zipfile.ZipFile) -> str:
+        """Acik ZIP handle uzerinden UDF metin önizlemesi üretir."""
+        info = self._inspect_udf_package(zf)
+
+        preview_sections = []
+        if info.content_xml_name:
+            content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
+            if content_xml and not content_xml.startswith("Error:"):
+                preview_sections.append(
+                    self._build_udf_content_xml_preview(info.content_xml_name, content_xml)
+                )
+
+        names = [name for name in zf.namelist() if not name.endswith('/')]
+        xml_candidates = [
+            n for n in names
+            if n.lower().endswith('.xml') and n != info.content_xml_name
+        ]
+        text_candidates = [
+            n for n in names
+            if n.lower().endswith(('.txt', '.log', '.ini', '.cfg', '.json', '.rels'))
+        ]
+
+        for name in xml_candidates[:2]:
+            content = self._read_zip_entry_text(zf, name)
+            if not content or content.startswith("Error:"):
+                continue
+            preview_sections.append(
+                f"XML Ã–nizleme: {name}\n{self._format_xml_preview(content, limit=4000)}"
+            )
+
+        if not preview_sections:
+            for name in text_candidates[:2]:
+                content = self._read_zip_entry_text(zf, name)
+                if not content or content.startswith("Error:"):
+                    continue
+                preview_sections.append(
+                    self._truncate_text(self._normalize_udf_text(content), limit=5000)
+                )
+
+        if preview_sections:
+            return "\n\n".join(preview_sections)
+        return self._build_udf_summary_text(info)
+
     def _recover_udf_local_zip_content_xml(self) -> str:
         """Merkezi dizini eksik tek-entry UDF ZIP'lerinden content.xml kurtar."""
         if not os.path.exists(self.file_path):
@@ -1149,42 +1289,67 @@ class DocumentSession:
         return self._extract_content_xml_from_local_zip_bytes(data)
 
     def _extract_content_xml_from_local_zip_bytes(self, data: bytes) -> str:
-        """PK local header ile başlayan bozuk ZIP'ten content.xml içeriğini çıkar."""
-        if len(data) < 30 or not data.startswith(b"PK\x03\x04"):
+        """Bozuk/eksik merkezi dizinli ZIP verisinden content.xml içeriğini çıkar."""
+        if len(data) < 30:
             return ""
-        try:
-            (
-                _version,
-                _flags,
-                compression,
-                _mod_time,
-                _mod_date,
-                _crc32,
-                compressed_size,
-                _uncompressed_size,
-                name_length,
-                extra_length,
-            ) = struct.unpack("<HHHHHIIIHH", data[4:30])
-            name_start = 30
+
+        signature = b"PK\x03\x04"
+        offset = 0
+
+        while True:
+            start = data.find(signature, offset)
+            if start < 0 or start + 30 > len(data):
+                return ""
+
+            try:
+                (
+                    _version,
+                    flags,
+                    compression,
+                    _mod_time,
+                    _mod_date,
+                    _crc32,
+                    compressed_size,
+                    _uncompressed_size,
+                    name_length,
+                    extra_length,
+                ) = struct.unpack("<HHHHHIIIHH", data[start + 4:start + 30])
+            except Exception:
+                offset = start + 4
+                continue
+
+            name_start = start + 30
             name_end = name_start + name_length
             extra_end = name_end + extra_length
             if extra_end > len(data):
                 return ""
-            entry_name = data[name_start:name_end].decode("utf-8", errors="replace").lower()
-            if entry_name.replace("\\", "/") != "content.xml":
-                return ""
-            payload = data[extra_end:]
-            if compressed_size > 0:
+
+            entry_name = data[name_start:name_end].decode("utf-8", errors="replace")
+            normalized_name = entry_name.lower().replace("\\", "/")
+
+            next_start = data.find(signature, extra_end)
+            if next_start < 0:
+                next_start = len(data)
+            payload = data[extra_end:next_start]
+
+            # General purpose bit flag bit-3 => size/CRC data descriptor'da olabilir.
+            # Bu durumda header'daki compressed_size 0 gelebilir; bir sonraki local header'a kadar alıyoruz.
+            if compressed_size > 0 and compressed_size <= len(payload):
                 payload = payload[:compressed_size]
-            if compression == 0:
-                raw = payload
-            elif compression == 8:
-                raw = zlib.decompress(payload, -15)
-            else:
-                return ""
-            return raw.decode("utf-8", errors="replace")
-        except Exception:
-            return ""
+
+            if normalized_name == "content.xml":
+                try:
+                    if compression == 0:
+                        raw = payload
+                    elif compression == 8:
+                        raw = zlib.decompress(payload, -15)
+                    else:
+                        return ""
+                    return raw.decode("utf-8", errors="replace")
+                except Exception:
+                    return ""
+
+            offset = max(start + 4, next_start)
 
     def _inspect_udf_package(self, zip_file: zipfile.ZipFile) -> UDFPackageInfo:
         """ZIP iÃ§eriÄŸine bakarak UDF profilini tespit eder."""
@@ -1241,6 +1406,8 @@ class DocumentSession:
 
         headers = elements_root.findall("./header")
         footers = elements_root.findall("./footer")
+        validation_footer_html = self._render_udf_validation_footer(root, context)
+        has_validation_footer = bool(validation_footer_html)
         base_content_height = self._estimate_udf_page_content_height(root, headers, footers)
         flow_children = [child for child in elements_root if child.tag not in ("header", "footer")]
         flow_estimates = [self._estimate_udf_element_height(child, context) for child in flow_children]
@@ -1257,10 +1424,17 @@ class DocumentSession:
                 base_content_height,
                 len(pages),
                 headers,
+                footers,
+                has_validation_footer,
             )
             if pages[-1] and page_heights[-1] + estimated_height > page_content_height:
                 remaining_height = max(0.0, page_content_height - page_heights[-1])
-                split_parts = self._split_udf_paragraph_for_page(child, context, remaining_height)
+                split_parts = None
+                # Avoid orphaned tiny tail lines at page bottom; if less than ~2 lines remain,
+                # move whole paragraph to next page instead of forcing a split.
+                line_height = self._estimate_udf_line_height_px(child) if child.tag == "paragraph" else 0.0
+                if remaining_height >= (line_height * 2.2):
+                    split_parts = self._split_udf_paragraph_for_page(child, context, remaining_height)
                 if split_parts:
                     first_part, remainder = split_parts
                     rendered_first = self._render_udf_element(first_part, context)
@@ -1274,6 +1448,8 @@ class DocumentSession:
                         base_content_height,
                         len(pages) + 1,
                         headers,
+                        footers,
+                        has_validation_footer,
                     )
                     while estimated_height > next_page_height:
                         pages.append([])
@@ -1282,6 +1458,8 @@ class DocumentSession:
                             base_content_height,
                             len(pages),
                             headers,
+                            footers,
+                            has_validation_footer,
                         )
                         split_parts = self._split_udf_paragraph_for_page(child, context, next_page_height)
                         if not split_parts:
@@ -1296,6 +1474,8 @@ class DocumentSession:
                             base_content_height,
                             len(pages) + 1,
                             headers,
+                            footers,
+                            has_validation_footer,
                         )
 
                 pages.append([])
@@ -1313,15 +1493,19 @@ class DocumentSession:
             return self._wrap_html_pre(context.cdata_text or self.get_udf_content())
 
         page_parts = []
-        validation_footer_html = self._render_udf_validation_footer(root, context)
         for page_no, parts in enumerate(pages, start=1):
             header_html = self._render_udf_page_section(headers, page_no, context)
             footer_html = self._render_udf_page_section(footers, page_no, context)
-            page_number_html = self._render_udf_page_number_for_sections(
-                footers,
-                page_no,
-                self.total_pages,
-            )
+            footer_plain = re.sub(r"<[^>]+>", "", footer_html or "").strip()
+            page_number_html = ""
+            # Bazı UDF şablonları footer metninin içinde numarayı zaten içeriyor.
+            # Ayrı katman da üretince üst üste bindirme oluşuyor; bu durumda atla.
+            if not footer_plain:
+                page_number_html = self._render_udf_page_number_for_sections(
+                    footers,
+                    page_no,
+                    self.total_pages,
+                )
             signature_html = (
                 self._render_udf_signature_block(root, context)
                 if page_no == 1
@@ -1334,7 +1518,7 @@ class DocumentSession:
                 f'{signature_html}'
                 f'{page_number_html}'
                 f'<header class="udf-header">{header_html}</header>'
-                f'{"".join(parts)}'
+                f'<main class="udf-body-flow">{"".join(parts)}</main>'
                 f'{validation_footer_html}'
                 f'<footer class="udf-footer">{footer_html}</footer>'
                 f'</div>'
@@ -1406,25 +1590,25 @@ class DocumentSession:
       width: 100%;
       position: relative;
       z-index: 1;
-      margin-bottom: 12px;
+      margin-bottom: 4px;
     }}
     .udf-footer {{
       position: absolute;
-      left: 57px;
-      right: 57px;
-      bottom: 35px;
+      left: {self._udf_padding_px[3]:.0f}px;
+      right: {self._udf_padding_px[1]:.0f}px;
+      bottom: {max(8.0, self._udf_footer_offset_px):.0f}px;
       z-index: 5;
       pointer-events: none;
     }}
     .udf-page-number {{
-       z-index: 6;
+       z-index: 4;
        pointer-events: none;
     }}
     .udf-validation-footer {{
       position: absolute;
-      left: 42px;
-      right: 42px;
-      bottom: 10px;
+      left: {self._udf_padding_px[3]:.0f}px;
+      right: {self._udf_padding_px[1]:.0f}px;
+      bottom: {max(6.0, self._udf_footer_offset_px * 0.35):.0f}px;
       z-index: 10;
       pointer-events: none;
       color: #333;
@@ -1447,6 +1631,10 @@ class DocumentSession:
       margin: 0;
       white-space: pre-wrap;
       word-break: break-word;
+      position: relative;
+      z-index: 1;
+    }}
+    .udf-body-flow {{
       position: relative;
       z-index: 1;
     }}
@@ -1577,6 +1765,45 @@ class DocumentSession:
 </head>
 <body>
   {page_html}
+  <script>
+    (function() {{
+      const pages = Array.from(document.querySelectorAll('.udf-page'));
+      if (pages.length < 2) return;
+
+      const bodyOf = (page) => page.querySelector('.udf-body-flow');
+      const contentBottom = (flow) => {{
+        const last = flow && flow.lastElementChild;
+        if (!last || !flow) return flow ? flow.offsetTop : 0;
+        return last.offsetTop + last.offsetHeight;
+      }};
+      const pageBottomLimit = (page) => {{
+        let limit = page.clientHeight - 8;
+        const footer = page.querySelector('.udf-footer');
+        if (footer && footer.textContent && footer.textContent.trim()) {{
+          limit = Math.min(limit, footer.offsetTop - 2);
+        }}
+        const validation = page.querySelector('.udf-validation-footer');
+        if (validation && validation.textContent && validation.textContent.trim()) {{
+          limit = Math.min(limit, validation.offsetTop - 2);
+        }}
+        return limit;
+      }};
+
+      for (let i = 0; i < pages.length - 1; i++) {{
+        const currentBody = bodyOf(pages[i]);
+        const nextBody = bodyOf(pages[i + 1]);
+        if (!currentBody || !nextBody) continue;
+
+        const limit = pageBottomLimit(pages[i]);
+        let guard = 0;
+        // Deterministic one-way balancing: only push overflow forward.
+        while (currentBody.lastElementChild && contentBottom(currentBody) > limit && guard < 200) {{
+          nextBody.insertBefore(currentBody.lastElementChild, nextBody.firstElementChild);
+          guard += 1;
+        }}
+      }}
+    }})();
+  </script>
 </body>
 </html>"""
 
@@ -1702,6 +1929,10 @@ class DocumentSession:
         if paragraph.attrib.get("SplitListContinuation") == "true":
             return self._render_udf_split_list_continuation(paragraph, context)
 
+        special_header_row = self._render_udf_esas_karar_header_row(paragraph, context)
+        if special_header_row:
+            return special_header_row
+
         if self._is_udf_inline_numbered_tab_row(paragraph, context):
             rendered = self._render_udf_inline_numbered_tab_row(paragraph, context)
             if rendered:
@@ -1747,6 +1978,7 @@ class DocumentSession:
                 child,
                 context,
                 trim_trailing_newline=(idx == last_inline_idx),
+                paragraph_tabset=paragraph.attrib.get("TabSet", ""),
             )
             if rendered:
                 parts.append(rendered)
@@ -1767,6 +1999,69 @@ class DocumentSession:
             return self._render_udf_list_paragraph(paragraph_style, list_marker, "".join(parts), marker_style)
 
         return f'<div class="udf-paragraph" style="{paragraph_style}">{"".join(parts)}</div>'
+
+    def _render_udf_esas_karar_header_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
+        """Render only structural multi-field header tab row as stable two-column layout."""
+        # Yapisal koruma:
+        # - Sadece header section'da
+        # - startPage>1 olan tekrar eden ust bilgi satirinda
+        if context.current_section_tag != "header":
+            return ""
+        if int(max(1, context.current_section_start_page)) <= 1:
+            return ""
+
+        field_names = [
+            (child.attrib.get("fieldName") or "").strip()
+            for child in paragraph
+            if child.tag == "field"
+        ]
+        if field_names.count("yEsasNo") != 1 or field_names.count("yKararNo") != 1:
+            return ""
+
+        runs: list[str] = []
+        has_tab = False
+        for child in paragraph:
+            if child.tag == "tab":
+                runs.append("\t")
+                has_tab = True
+                continue
+            if child.tag == "field":
+                runs.append(self._extract_udf_field_text(child, context.cdata_text))
+                continue
+            if child.tag in ("content", "space"):
+                runs.append(self._extract_udf_text_slice(context.cdata_text, child))
+                continue
+        if not has_tab:
+            return ""
+        if runs.count("\t") != 1:
+            return ""
+
+        merged = self._repair_udf_mojibake("".join(runs))
+        if "Karar" not in merged and "Esas" not in merged:
+            return ""
+
+        left_raw, right_raw = (merged.split("\t", 1) + [""])[:2]
+        left_text = " ".join(left_raw.split())
+        right_text = " ".join(right_raw.split())
+        if not left_text or not right_text:
+            return ""
+        # Normal "Esas No / Karar No" bloklarini disla: solda iki etiket satiri olur.
+        if "\n" in left_raw or left_text.count(":") > 0:
+            return ""
+        if ":" not in right_text:
+            return ""
+
+        block_style = self._build_udf_block_style(paragraph)
+        row_style = (
+            f"{block_style};display:flex;justify-content:space-between;align-items:baseline;"
+            "gap:16px;white-space:nowrap"
+        )
+        return (
+            f'<div class="udf-paragraph udf-esas-karar-header-row" style="{row_style}">'
+            f'<span class="udf-esas-karar-left">{escape(left_text)}</span>'
+            f'<span class="udf-esas-karar-right">{escape(right_text)}</span>'
+            f"</div>"
+        )
 
     def _render_udf_list_paragraph(
         self,
@@ -1806,6 +2101,7 @@ class DocumentSession:
                 child,
                 context,
                 trim_trailing_newline=(idx == last_inline_idx),
+                paragraph_tabset=paragraph.attrib.get("TabSet", ""),
             )
             if rendered:
                 parts.append(rendered)
@@ -1893,6 +2189,11 @@ class DocumentSession:
         if (
             context.plain_tab_continuation_indent_px > 0
             and self._is_udf_hanging_value_continuation_row(paragraph, row_text)
+        ):
+            return "hanging_value_continuation"
+        if (
+            context.plain_tab_continuation_indent_px > 0
+            and self._is_udf_left_indent_value_continuation_row(paragraph, row_text, context)
         ):
             return "hanging_value_continuation"
         if self._is_udf_list_value_continuation_row(paragraph, context, row_text):
@@ -1991,15 +2292,22 @@ class DocumentSession:
                 has_colon,
             )
 
-        row_style = self._build_udf_label_value_row_style(
-            paragraph,
-            label_width_text or label_text_joined,
-            tab_count_before_colon,
-        )
+        base_shared_label_px = self._pt_to_px(155.0)
+        if context.shared_colon_column_px <= 0:
+            context.shared_colon_column_px = base_shared_label_px
+
         label_width = self._udf_label_column_width_px(
             paragraph,
             label_width_text or label_text_joined,
             tab_count_before_colon,
+        )
+        label_width = max(label_width, context.shared_colon_column_px, base_shared_label_px)
+        context.shared_colon_column_px = max(context.shared_colon_column_px, label_width)
+        row_style = self._build_udf_label_value_row_style(
+            paragraph,
+            label_width_text or label_text_joined,
+            tab_count_before_colon,
+            forced_label_width_px=label_width,
         )
         context.plain_tab_continuation_indent_px = label_width + 18.0
         label_style = self._build_udf_label_cell_style(paragraph)
@@ -2067,6 +2375,7 @@ class DocumentSession:
         skipping_leading_value_gap = False
         label_has_underline = False
         tab_count_before_value = 0
+        has_colon = False
 
         for child in paragraph:
             if child.tag not in ("content", "field", "space", "tab"):
@@ -2094,6 +2403,9 @@ class DocumentSession:
                         f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
                     )
                 value_text = after.lstrip()
+                if value_text.startswith(":"):
+                    has_colon = True
+                    value_text = value_text[1:].lstrip()
                 if value_text:
                     value_style = self._build_udf_text_style(child)
                     value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
@@ -2130,6 +2442,9 @@ class DocumentSession:
             if value_text:
                 value_style = self._build_udf_text_style(child)
                 value_tabset = child.attrib.get("TabSet") or paragraph.attrib.get("TabSet", "")
+                if not has_colon and value_text.lstrip().startswith(":"):
+                    has_colon = True
+                    value_text = value_text.lstrip()[1:].lstrip()
                 value_parts.append(
                     self._render_udf_text_with_tabs(value_text, value_style, value_tabset)
                 )
@@ -2139,15 +2454,22 @@ class DocumentSession:
 
         label_text_joined = " ".join(label_text_parts)
         label_width_text = "".join(label_width_parts)
-        row_style = self._build_udf_label_value_row_style(
-            paragraph,
-            label_width_text or label_text_joined,
-            tab_count_before_value,
-        )
+        base_shared_label_px = self._pt_to_px(155.0)
+        if context.shared_colon_column_px <= 0:
+            context.shared_colon_column_px = base_shared_label_px
+
         label_width = self._udf_label_column_width_px(
             paragraph,
             label_width_text or label_text_joined,
             tab_count_before_value,
+        )
+        label_width = max(label_width, context.shared_colon_column_px, base_shared_label_px)
+        context.shared_colon_column_px = max(context.shared_colon_column_px, label_width)
+        row_style = self._build_udf_label_value_row_style(
+            paragraph,
+            label_width_text or label_text_joined,
+            tab_count_before_value,
+            forced_label_width_px=label_width,
         )
         context.plain_tab_continuation_indent_px = label_width + 18.0
 
@@ -2166,7 +2488,7 @@ class DocumentSession:
         return (
             f'<div class="udf-paragraph udf-label-row" style="{row_style}">'
             f'<span class="udf-label-cell" style="{label_style}">{label_html}</span>'
-            f'<span class="udf-label-colon" style="{colon_style}"></span>'
+            f'<span class="udf-label-colon" style="{colon_style}">{":" if has_colon else ""}</span>'
             f'<span class="udf-value-cell" style="{value_style}">{"".join(value_parts) if value_parts else "&nbsp;"}</span>'
             f'</div>'
         )
@@ -2227,6 +2549,9 @@ class DocumentSession:
             "VEKILLERI",
             "DAVACI VEKILI",
             "DAVALI VEKILI",
+            "ITIRAZ EDEN",
+            "TEDBIR TALEP EDEN",
+            "KORUMA KARARINA",
             "BASVURAN DAVACI",
             "BASVURAN DAVALI",
             "BASVURANDAVALI",
@@ -2579,6 +2904,33 @@ class DocumentSession:
             return False
         return True
 
+    def _is_udf_left_indent_value_continuation_row(
+        self,
+        paragraph: ET.Element,
+        row_text: str,
+        context: UDFRenderContext,
+    ) -> bool:
+        """Detect non-hanging left-indented rows that continue the previous value column."""
+        if not row_text.strip():
+            return False
+        if paragraph.attrib.get("Alignment") != "3":
+            return False
+        if self._safe_float(paragraph.attrib.get("Hanging")) > 0:
+            return False
+        if self._udf_paragraph_has_leading_label(paragraph):
+            return False
+        if "\t" in row_text:
+            return False
+
+        left_indent_px = self._pt_to_px(self._safe_float(paragraph.attrib.get("LeftIndent")))
+        if left_indent_px <= 0 or context.plain_tab_continuation_indent_px <= 0:
+            return False
+
+        # UDF editors often store continuation rows with only left indent (no Hanging),
+        # while the visual target is the previous label row's value column.
+        tolerance_px = self._pt_to_px(28.0)
+        return abs(left_indent_px - context.plain_tab_continuation_indent_px) <= tolerance_px
+
     def _is_udf_tabular_continuation_row(self, paragraph: ET.Element) -> bool:
         """Continuation rows in repeating label groups keep the parent tab columns."""
         return (
@@ -2819,9 +3171,8 @@ class DocumentSession:
             padding_bottom = self._pt_to_px(bottom) if bottom > 0 else padding_bottom
 
         page_height = self._pt_to_px(height_pt)
-        # XML'de belirtilen alt boşluğu (bottomMargin) mutlak sınır olarak kullanıyoruz.
-        # Tarayıcı farkları için 10pt (yaklaşık 13px) güvenli bir görsel tampon payı bırakıyoruz.
-        usable_height = (page_height - padding_top - padding_bottom - self._pt_to_px(10.0))
+        # XML marginlerini doğrudan esas al; fazla muhafazakar tampon bazı tek sayfalık UDF'leri gereksizce 2 sayfaya bölebiliyor.
+        usable_height = (page_height - padding_top - padding_bottom)
         return max(160.0, usable_height)
 
     def _udf_page_flow_height(
@@ -2829,6 +3180,8 @@ class DocumentSession:
         base_content_height: float,
         page_no: int,
         headers: list[ET.Element],
+        footers: list[ET.Element],
+        has_validation_footer: bool = False,
     ) -> float:
         """Gövde akışı için sayfaya göre kullanılabilir yaklaşık yüksekliği döndürür."""
         header_height = sum(
@@ -2836,8 +3189,52 @@ class DocumentSession:
             for section in headers
             if self._udf_section_applies_to_page(section, page_no)
         )
-        header_reserve = min(header_height, base_content_height * 0.35)
-        return max(160.0, base_content_height - header_reserve)
+        footer_height = sum(
+            self._estimate_udf_section_height(section)
+            for section in footers
+            if self._udf_section_applies_to_page(section, page_no)
+        )
+        applicable_footers = [
+            section for section in footers
+            if self._udf_section_applies_to_page(section, page_no)
+        ]
+
+        # Geometrik yaklaşım:
+        # base_content_height zaten A4 - (top/bottom margin) alanıdır.
+        # Bu yüzden header/footer için ancak margin alanını AŞAN kısmı rezerv et.
+        # Aksi halde aynı boşluğu iki kez düşmüş oluyoruz.
+        top_margin_allowance = max(0.0, self._udf_padding_px[0])
+        bottom_margin_allowance = max(0.0, self._udf_padding_px[2])
+        header_reserve = max(0.0, header_height - top_margin_allowance)
+        footer_reserve = max(0.0, footer_height - bottom_margin_allowance)
+
+        if any(self._udf_footer_has_visible_page_number(section) for section in applicable_footers):
+            footer_reserve += self._pt_to_px(3.0)
+        if has_validation_footer:
+            footer_reserve += self._pt_to_px(6.0)
+
+        # Keep a small bottom safety guard so WebEngine's real line wrapping does not
+        # leave clipped glyph tails on page boundaries.
+        return max(
+            160.0,
+            base_content_height - header_reserve - footer_reserve - self.UDF_PAGE_BOTTOM_GUARD_PX
+        )
+
+    def _udf_footer_is_complex(self, section: ET.Element) -> bool:
+        """Footer'ın yüksek rezerv gerektiren karmaşık bir yapıda olup olmadığını belirler."""
+        if section.find(".//table") is not None:
+            return True
+        if section.find(".//image") is not None:
+            return True
+        paragraphs = section.findall(".//paragraph")
+        return len(paragraphs) > 2
+
+    def _udf_footer_has_visible_page_number(self, section: ET.Element) -> bool:
+        """pageNumber-* alanı görünür bir numara üretiyorsa True döndürür."""
+        if not any(key.startswith("pageNumber-") for key in section.attrib):
+            return False
+        spec = (section.attrib.get("pageNumber-spec") or "").strip().upper()
+        return not spec.endswith("_0")
 
     def _estimate_udf_section_height(self, section: ET.Element) -> float:
         """Header/footer yüksekliğini yaklaşık hesaplar."""
@@ -2890,6 +3287,21 @@ class DocumentSession:
         # Boş paragraflar (Enter ile oluşturulanlar) en az 1 satır yüksekliği kaplamalıdır
         effective_lines = max(1, wrapped_lines)
         content_height = max(effective_lines * line_height, image_height)
+        if self.UDF_LAYOUT_DEBUG:
+            preview = " ".join(text.split())[:120]
+            print(
+                "[UDF-LAYOUT]",
+                {
+                    "align": paragraph.attrib.get("Alignment", ""),
+                    "line_spacing": paragraph.attrib.get("LineSpacing", ""),
+                    "font_size_pt": round(self._estimate_udf_paragraph_font_size(paragraph), 2),
+                    "chars_per_line": available_chars,
+                    "wrapped_lines": wrapped_lines,
+                    "line_height_px": round(line_height, 2),
+                    "content_height_px": round(content_height, 2),
+                    "text": preview,
+                },
+            )
         return content_height + space_above + space_below
 
     def _estimate_udf_table_height(
@@ -2960,7 +3372,15 @@ class DocumentSession:
             return None
 
         split_at = self._find_udf_text_split(full_text, max_chars)
-        if split_at < 16 or split_at >= len(full_text) - 6:
+        chars_per_line = max(20, self._estimate_udf_chars_per_line(element))
+        # Standard split thresholds across all templates.
+        min_first_chars = 16
+        min_remainder_chars = 6
+        if (
+            split_at < min_first_chars
+            or (len(full_text) - split_at) < min_remainder_chars
+            or split_at >= len(full_text) - 6
+        ):
             return None
 
         first = self._clone_udf_paragraph_with_text_span(element, text_children, 0, split_at)
@@ -3079,8 +3499,8 @@ class DocumentSession:
         
         font_size = max(6.0, self._estimate_udf_paragraph_font_size(paragraph))
         font_scale = 12.0 / font_size
-        base_chars = 90.0 * font_scale # Biraz daha muhafazakar (92->90)
-        
+        # 90 çok muhafazakar kalıp satır sayısını şişirebiliyor; erken page-break'i azalt.
+        base_chars = 102.0 * font_scale
         return max(20, int(base_chars - indent_penalty))
 
     def _estimate_udf_paragraph_font_size(self, paragraph: ET.Element) -> float:
@@ -3104,6 +3524,7 @@ class DocumentSession:
         element: ET.Element,
         context: UDFRenderContext,
         trim_trailing_newline: bool = False,
+        paragraph_tabset: str = "",
     ) -> str:
         """Satır içi UDF düğümlerini HTML'e çevirir."""
         tag = element.tag
@@ -3114,11 +3535,17 @@ class DocumentSession:
             if not text:
                 return "&nbsp;" if tag == "space" else ""
             style = self._build_udf_text_style(element)
-            return self._render_udf_text_with_tabs(text, style, element.attrib.get("TabSet", ""))
+            effective_tabset = element.attrib.get("TabSet", "") or paragraph_tabset
+            return self._render_udf_text_with_tabs(text, style, effective_tabset)
         if tag == "field":
-            return self._render_udf_field(element, context, trim_trailing_newline)
+            return self._render_udf_field(
+                element,
+                context,
+                trim_trailing_newline,
+                paragraph_tabset=paragraph_tabset,
+            )
         if tag == "tab":
-            return self._render_udf_tab(element)
+            return self._render_udf_tab(element, paragraph_tabset)
         if tag == "image":
             return self._render_udf_image(element, context, inline=True)
         if tag == "page-break":
@@ -3163,6 +3590,7 @@ class DocumentSession:
         element: ET.Element,
         context: UDFRenderContext,
         trim_trailing_newline: bool = False,
+        paragraph_tabset: str = "",
     ) -> str:
         """Field düğümünü metin/stil kaybı olmadan HTML'e çevirir."""
         text = self._extract_udf_field_text(element, context.cdata_text)
@@ -3171,12 +3599,17 @@ class DocumentSession:
         if not text:
             return ""
         style = self._build_udf_text_style(element)
-        rendered = self._render_udf_text_with_tabs(text, style, element.attrib.get("TabSet", ""))
+        effective_tabset = element.attrib.get("TabSet", "") or paragraph_tabset
+        rendered = self._render_udf_text_with_tabs(text, style, effective_tabset)
         return rendered.replace("<span ", '<span class="udf-field" ', 1) if rendered.startswith("<span ") else rendered
 
-    def _render_udf_tab(self, element: ET.Element) -> str:
+    def _render_udf_tab(self, element: ET.Element, paragraph_tabset: str = "") -> str:
         """UDF sekmesini yaklaşık genişlikte HTML boşluğuna çevirir."""
-        return '<span class="udf-tab"> </span>'
+        tabset = element.attrib.get("TabSet", "") or paragraph_tabset
+        width_px = self._udf_tab_stop_width_px(tabset)
+        if width_px <= 0:
+            return '<span class="udf-tab"> </span>'
+        return f'<span class="udf-tab" style="width:{min(width_px, 420.0):.0f}px">&nbsp;</span>'
 
     def _trim_single_trailing_newline(self, text: str) -> str:
         """Trim one trailing LF emitted by UDF editor so paragraph margins don't double-space."""
@@ -3192,14 +3625,35 @@ class DocumentSession:
         """Render literal tab characters with deterministic widths."""
         if "\t" not in text:
             return f'<span style="{style}">{escape(text)}</span>'
+        tab_count = text.count("\t")
+        # Uzun/çok tablı satırlarda mutlak tab stop'u genişlik olarak uygulamak satırı bozuyor.
+        # Bu durumda stabil varsayılan sekmeye dön.
+        if tab_count > 1 or len(text) > 100:
+            tab_html = '<span class="udf-tab">&nbsp;</span>'
+        else:
+            tab_width_px = self._udf_tab_stop_width_px(tabset)
+            tab_html = (
+                f'<span class="udf-tab" style="width:{min(tab_width_px, 420.0):.0f}px">&nbsp;</span>'
+                if tab_width_px > 0
+                else '<span class="udf-tab">&nbsp;</span>'
+            )
         parts = text.split("\t")
         res = ""
         for i, part in enumerate(parts):
             if i > 0:
                 # Sekme karakterini alt çizgiyi ve genişliği koruyacak şekilde ekle
-                res += '<span class="udf-tab">&nbsp;</span>'
+                res += tab_html
             res += escape(part)
         return f'<span style="{style}">{res}</span>'
+
+    def _udf_tab_stop_width_px(self, tabset: Optional[str]) -> float:
+        """Convert first UDF TabSet stop to px width for inline tab rendering."""
+        first_stop_pt = self._first_udf_tab_stop(tabset)
+        if first_stop_pt <= 0:
+            return 0.0
+        # Büyük başlık satırlarında (ör. mahkeme adı + sağ kolon) yüksek tab-stop bilgisi
+        # hizayı belirliyor; bu yüzden üst sınırı gerçekçi ama güvenli bir değerde tut.
+        return max(14.0, min(420.0, self._pt_to_px(first_stop_pt)))
 
     def _extract_udf_text_slice(self, cdata_text: str, element: ET.Element) -> str:
         """startOffset/length ile CDATA içinden metin parçası çıkarır."""
@@ -3370,10 +3824,16 @@ class DocumentSession:
         """UDF LineSpacing degerini CSS line-height katsayisina cevirir."""
         raw = self._safe_float(element.attrib.get("LineSpacing"))
         if raw <= 0:
-            return self._default_udf_line_height(element)
+            return min(3.0, self._default_udf_line_height(element) * 1.01)
         if raw < 1.0:
-            return max(0.75, min(1.0 + raw, 3.0))
-        return max(0.75, min(raw, 3.0))
+            # UDF dosyalarında LineSpacing=0.15 gibi değerler bazı şablonlarda (özellikle 13-14pt)
+            # 1 sayfaya aşırı sıkışmaya yol açabiliyor. Küçük değerlerde biraz daha genişlet.
+            font_size = self._estimate_udf_paragraph_font_size(element)
+            if raw <= 0.20:
+                base = 1.10 if font_size >= 13.0 else 0.92
+                return max(0.95, min((base + raw) * 1.01, 3.0))
+            return max(0.75, min((0.82 + raw) * 1.01, 3.0))
+        return max(0.75, min(raw * 1.01, 3.0))
 
     def _paragraph_all_bold(self, paragraph: ET.Element) -> bool:
         """Paragraftaki görünür içeriklerin tamamı kalın mı?"""
@@ -3390,11 +3850,17 @@ class DocumentSession:
         element: ET.Element,
         label_text: str = "",
         tab_count: int = 0,
+        forced_label_width_px: Optional[float] = None,
     ) -> str:
         """Etiket/değer satırı için grid tabanlı blok stilini üretir."""
+        label_width_px = (
+            forced_label_width_px
+            if forced_label_width_px is not None and forced_label_width_px > 0
+            else self._udf_label_column_width_px(element, label_text, tab_count)
+        )
         styles = [
             "display:grid",
-            f"grid-template-columns:{self._udf_label_column_width_px(element, label_text, tab_count):.0f}px 12px minmax(0, 1fr)",
+            f"grid-template-columns:{label_width_px:.0f}px 12px minmax(0, 1fr)",
             "column-gap:6px",
             "align-items:start",
             "position:relative",
@@ -3449,13 +3915,14 @@ class DocumentSession:
         tab_count: int = 0,
     ) -> float:
         """UDF Hanging + ilk TabSet durağından etiket kolon genişliğini tahmin eder."""
+        is_structured = self._is_udf_structured_colon_row(element)
         hanging_px = self._pt_to_px(self._safe_float(element.attrib.get("Hanging")))
         has_tabset = bool((element.attrib.get("TabSet") or "").strip())
         tab_px = self._pt_to_px(self._udf_label_tab_stop_width_pt(element.attrib.get("TabSet")))
         common_label_px = self._udf_common_legal_label_width_px(label_text)
         if tab_count > 1 and tab_px > 0 and has_tabset:
             tab_px += min(tab_count - 1, 3) * self._pt_to_px(18.0)
-        label_px = self._pt_to_px(142.0) if self._is_udf_structured_colon_row(element) else 0.0
+        label_px = self._pt_to_px(142.0) if is_structured else 0.0
         if common_label_px > 0:
             label_px = max(label_px, common_label_px)
             if hanging_px > 0:
@@ -3465,7 +3932,10 @@ class DocumentSession:
         if tab_count > 0:
             # TabSet kullanan satirlarda kolon tabanini gereksiz sisirmeyelim.
             label_px = max(label_px, self._pt_to_px(103.0))
-        if label_text:
+        # Structured label/value rows (e.g. DAVACI, DAVALI, VEKILI, KONU...) must keep
+        # a stable ':' column regardless of label text length. Otherwise mixed blocks
+        # where long labels appear later drift to a new column.
+        if label_text and not is_structured:
             visible_label = label_text.rstrip(" ")
             trailing_spaces = max(0, len(label_text) - len(visible_label))
             trailing_space_weight = 4.0 if has_tabset else 0.0
@@ -4429,11 +4899,26 @@ class DocumentSession:
             bottom = self._safe_float(page_format.attrib.get("bottomMargin"))
             left = self._safe_float(page_format.attrib.get("leftMargin"))
             padding = (
-                max(8, round(self._pt_to_px(top))),
-                max(8, round(self._pt_to_px(right))),
-                max(8, round(self._pt_to_px(bottom))),
-                max(8, round(self._pt_to_px(left))),
+                self._pt_to_px(top) if top > 0 else padding[0],
+                self._pt_to_px(right) if right > 0 else padding[1],
+                self._pt_to_px(bottom) if bottom > 0 else padding[2],
+                self._pt_to_px(left) if left > 0 else padding[3],
             )
+
+            header_offset = self._safe_float(page_format.attrib.get("headerFOffset"))
+            footer_offset = self._safe_float(page_format.attrib.get("footerFOffset"))
+            if header_offset > 0:
+                self._udf_header_offset_px = self._pt_to_px(header_offset)
+            else:
+                self._udf_header_offset_px = self._pt_to_px(20.0)
+
+            if footer_offset > 0:
+                self._udf_footer_offset_px = self._pt_to_px(footer_offset)
+            else:
+                self._udf_footer_offset_px = self._pt_to_px(20.0)
+        else:
+            self._udf_header_offset_px = self._pt_to_px(20.0)
+            self._udf_footer_offset_px = self._pt_to_px(20.0)
 
         self._udf_padding_px = (
             float(padding[0]),
@@ -4445,7 +4930,7 @@ class DocumentSession:
         return (
             f"width:210mm;"
             f"height:297mm;"
-            f"padding:{padding[0]}px {padding[1]}px {padding[2]}px {padding[3]}px;"
+            f"padding:{padding[0]:.2f}px {padding[1]:.2f}px {padding[2]:.2f}px {padding[3]:.2f}px;"
         )
 
     def _render_udf_page_section(
@@ -4456,13 +4941,21 @@ class DocumentSession:
     ) -> str:
         """Header/footer bÃ¶lÃ¼mlerini startPage deÄŸerine gÃ¶re Ã§izer."""
         parts = []
+        prev_section_tag = context.current_section_tag
+        prev_start_page = context.current_section_start_page
         for section in sections:
             if not self._udf_section_applies_to_page(section, page_no):
                 continue
+            context.current_section_tag = section.tag
+            context.current_section_start_page = int(
+                max(1, self._safe_float(section.attrib.get("startPage", "1")))
+            )
             for child in section:
                 rendered = self._render_udf_element(child, context)
                 if rendered:
                     parts.append(rendered)
+        context.current_section_tag = prev_section_tag
+        context.current_section_start_page = prev_start_page
         return "".join(parts)
 
     def _udf_section_applies_to_page(self, section: ET.Element, page_no: int) -> bool:
@@ -4490,11 +4983,17 @@ class DocumentSession:
         if not any(key.startswith("pageNumber-") for key in section.attrib):
             return ""
 
+        spec = (section.attrib.get("pageNumber-spec") or "").strip().upper()
+        # BSP32_0 şablonlarında sayfa numarası çoğunlukla pasif/default olarak geliyor;
+        # HTML katmanında görünür numara üretmeyelim.
+        if spec.endswith("_0"):
+            return ""
+
         fore_str = section.attrib.get("pageNumber-foreStr", "")
         separator = section.attrib.get("pageNumber-seperator", "/")
         text = f"{fore_str}{page_no}{separator}{max(1, total_pages)}"
         footer_offset_pt = self._safe_float(section.attrib.get("footerFOffset"))
-        bottom_px = self._pt_to_px(footer_offset_pt) if footer_offset_pt > 0 else self._pt_to_px(20.0)
+        bottom_px = self._pt_to_px(footer_offset_pt) if footer_offset_pt > 0 else self._udf_footer_offset_px
         bottom_px = max(8.0, bottom_px)
 
         alignment_code = self._udf_page_number_alignment(section)
