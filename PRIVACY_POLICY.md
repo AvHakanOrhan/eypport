@@ -22,6 +22,9 @@ Bu veriler cihazınızda kalır; geliştiriciye otomatik olarak iletilmez.
 ## 4) İnternet / Ağ Erişimi
 Uygulama **bir e‑posta sunucusuna bağlanmaz**, e‑posta **çekmez**, kullanıcı adına e‑posta **göndermez/almaz**.
 
+### b) İnternet Kullanımı (Yalnızca .eml İçindeki Harici Kaynaklar İçin)
+Uygulama, açılan **.eml** dosyasının içeriğinde bulunan harici kaynaklara (örneğin; resim, tablo, stil dosyası, şablon gibi **HTTPS** uzantılı internet adresleri) erişmek için internet bağlantısı kullanabilir. Bu erişim, yalnızca e‑posta içeriğinin doğru ve eksiksiz görüntülenebilmesi amacıyla gerçekleştirilir. Bunun dışında internet bağlantısı kurmaz.
+
 Uygulama, görüntülenen içerikte **harici kaynaklar** (ör. resim, stil dosyası, şablon) bulunuyorsa ve içerik bunu gerektiriyorsa, yalnızca görüntülemenin doğru yapılabilmesi için bu kaynakları **internet üzerinden indirebilir**. Bu kullanım, ilgili içeriğin (örn. .eml veya .udf içinde yer alan HTML) yapısına bağlıdır.
 
 Ek olarak, Uygulama içinden **https://www.baroport.com** adresi varsayılan tarayıcıda açılabilir. Bu durumda ilgili web sitesinin kendi gizlilik politikası geçerlidir.
@@ -46,4 +49,3 @@ Uygulama, çocuklara yönelik tasarlanmamıştır ve bilerek çocuklara ait kiş
 
 ## 10) Değişiklikler
 Bu politika zaman zaman güncellenebilir. Güncel metin, Windows Store listelemesinde veya Uygulama içinde sunulan bağlantıda yayımlanır.
-
