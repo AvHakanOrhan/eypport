@@ -7,14 +7,15 @@ Windows Kayıt Defteri (Registry) işlemlerini yönetir.
 
 import sys
 import os
+import subprocess
 from pathlib import Path
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, 
     QLabel, QPushButton, QCheckBox, QTextEdit, 
-    QWidget, QFrame, QMessageBox
+    QWidget, QFrame, QMessageBox, QSpacerItem, QSizePolicy
 )
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QFont, QIcon, QPixmap
+from PySide6.QtCore import Qt, QSize, QUrl
+from PySide6.QtGui import QFont, QIcon, QPixmap, QDesktopServices
 
 from ..utils.lucide_icons import get_icon, get_pixmap
 from ..utils.paths import assets_dir
@@ -24,8 +25,8 @@ class SettingsDialog(QDialog):
     
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("EypPort Ayarları")
-        self.setFixedSize(650, 500) # Pencere genişletildi
+        self.setWindowTitle("Ayarlar")
+        self.setFixedSize(650, 620) 
         self._setup_ui()
         
     def _setup_ui(self):
@@ -37,35 +38,32 @@ class SettingsDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.setObjectName("settingsTabs")
         self.tabs.setStyleSheet("""
-            #settingsTabs::pane {
-                border-top: 1px solid #E2E8F0;
+            QTabWidget::pane {
+                border-top: 1px solid #E5E7EB;
                 background-color: #FFFFFF;
             }
-            #settingsTabs QTabBar::tab {
-                background: #F1F5F9;
-                border: 1px solid #E2E8F0;
+            QTabBar::tab {
+                background: #F9FAFB;
+                border: 1px solid #E5E7EB;
                 border-bottom: none;
                 padding: 6px 16px;
-                margin-top: 4px;
                 margin-right: 2px;
                 border-top-left-radius: 6px;
                 border-top-right-radius: 6px;
-                color: #64748B;
-                font-size: 11px;
+                color: #6B7280;
+                font-size: 12px;
                 font-weight: 600;
                 min-width: 90px;
             }
-            #settingsTabs QTabBar::tab:selected {
+            QTabBar::tab:selected {
                 background: #FFFFFF;
-                color: #2563EB;
-                border-top: 2px solid #2563EB;
-                border-bottom: none;
-                padding-bottom: 7px;
-                margin-top: 2px;
+                color: #3B82F6;
+                border-bottom: 2px solid #FFFFFF;
+                margin-bottom: -1px;
             }
-            #settingsTabs QTabBar::tab:hover:!selected {
-                background: #F8FAFC;
-                color: #1E293B;
+            QTabBar::tab:hover:!selected {
+                background: #F3F4F6;
+                color: #374151;
             }
         """)
         
@@ -96,83 +94,188 @@ class SettingsDialog(QDialog):
         
         # Logo
         logo = QLabel()
-        icon_path = str(assets_dir() / "app_icon.png")
+        home_logo_path = assets_dir() / "home_logo.png"
+        app_icon_path = assets_dir() / "app_icon.png"
+        icon_path = str(home_logo_path if home_logo_path.exists() else app_icon_path)
+        
         pix = QPixmap(icon_path)
         if not pix.isNull():
-            logo.setPixmap(pix.scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            logo.setPixmap(pix.scaled(160, 160, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         layout.addWidget(logo, alignment=Qt.AlignmentFlag.AlignCenter)
         
         # Başlık ve Versiyon
         title = QLabel("EypPort v1.0")
-        title.setStyleSheet("font-size: 20px; font-weight: bold; color: #1E293B;")
+        title.setStyleSheet("font-size: 32px; font-weight: 800; color: #1F2937; margin-top: 10px;")
         layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         
         desc = QLabel("E-Yazışma Paketi (.eyp), KEP (.eml) ve UYAP (.udf)\ndosyalarını görüntüleme ve doğrulama aracı.")
         desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        desc.setStyleSheet("color: #64748B; font-size: 13px; line-height: 1.4;")
+        desc.setStyleSheet("color: #6B7280; font-size: 16px; line-height: 1.5; margin-top: 5px;")
         layout.addWidget(desc, alignment=Qt.AlignmentFlag.AlignCenter)
+        
+        # Link Butonu
+        link_btn = QPushButton("www.baroport.com")
+        link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        link_btn.setFixedWidth(240)
+        link_btn.setFixedHeight(44)
+        link_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #EFF6FF;
+                color: #2563EB;
+                border-radius: 22px;
+                font-size: 15px;
+                font-weight: 600;
+                border: none;
+            }
+            QPushButton:hover {
+                background-color: #DBEAFE;
+            }
+        """)
+        link_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://www.baroport.com")))
+        layout.addWidget(link_btn, alignment=Qt.AlignmentFlag.AlignCenter)
         
         layout.addStretch()
         
         footer = QLabel("© 2026 Copyright Av. Hakan Orhan")
-        footer.setStyleSheet("color: #94A3B8; font-size: 11px;")
+        footer.setStyleSheet("color: #9CA3AF; font-size: 13px;")
         layout.addWidget(footer, alignment=Qt.AlignmentFlag.AlignCenter)
         
         return tab
         
     def _create_settings_tab(self) -> QWidget:
         tab = QWidget()
+        tab.setStyleSheet("background-color: #FFFFFF;")
         layout = QVBoxLayout(tab)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(20)
+        layout.setContentsMargins(30, 30, 30, 30)
+        layout.setSpacing(15)
         
-        # 1. Grup: Windows Entegrasyonu
-        group1 = QFrame()
-        group1.setStyleSheet("QFrame { background: #F8FAFC; border-radius: 8px; border: 1px solid #E2E8F0; }")
-        g1_layout = QVBoxLayout(group1)
+        # 1. Başlık: Windows Entegrasyonu
+        title_label = QLabel("Windows Entegrasyonu")
+        title_label.setStyleSheet("""
+            font-size: 24px; 
+            font-weight: 800; 
+            color: #1F2937; 
+            margin-bottom: 10px;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+        """)
+        layout.addWidget(title_label)
         
-        label1 = QLabel("Windows Entegrasyonu")
-        label1.setStyleSheet("font-weight: bold; color: #334155; border: none;")
-        g1_layout.addWidget(label1)
+        # Stil tanımları
+        checkbox_style = """
+            QCheckBox {
+                spacing: 12px;
+                font-size: 15px;
+                color: #374151;
+                padding: 10px 15px;
+                min-height: 48px;
+                background: #F9FAFB;
+                border-radius: 10px;
+                border: 1px solid #F3F4F6;
+            }
+            QCheckBox::indicator {
+                width: 22px;
+                height: 22px;
+                border-radius: 6px;
+                border: 2px solid #D1D5DB;
+                background: white;
+            }
+            QCheckBox::indicator:checked {
+                background-color: #3B82F6;
+                border-color: #3B82F6;
+                image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9IndoaXRlIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBvbHlsaW5lIHBvaW50cz0iMjAgNiA5IDE3IDQgMTIiPjwvcG9seWxpbmU+PC9zdmc+");
+            }
+            QCheckBox::indicator:checked:after {
+                /* Purely decorative since QSS indicator:checked works differently */
+            }
+            QCheckBox:hover {
+                background: #F3F4F6;
+                border-color: #E5E7EB;
+            }
+        """
+        # (Alternatif: QCheckBox için daha iyi bir ikon seti veya çizim)
         
-        self.cb_context_menu = QCheckBox("Sağ Tık Menüsüne Ekle (EypPort ile Aç)")
-        self.cb_context_menu.setStyleSheet("border: none; color: #475569;")
-        g1_layout.addWidget(self.cb_context_menu)
-        
-        # Dosya İlişkilendirme (Ayrı ayrı)
+        # Checkboxlar
         self.cb_assoc_eyp = QCheckBox("EYP Dosyalarını İlişkilendir (.eyp)")
-        self.cb_assoc_eyp.setStyleSheet("border: none; color: #475569;")
-        g1_layout.addWidget(self.cb_assoc_eyp)
+        self.cb_assoc_eyp.setStyleSheet(checkbox_style)
+        self.cb_assoc_eyp.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.cb_assoc_eyp)
 
         self.cb_assoc_eml = QCheckBox("KEP Dosyalarını İlişkilendir (.eml)")
-        self.cb_assoc_eml.setStyleSheet("border: none; color: #475569;")
-        g1_layout.addWidget(self.cb_assoc_eml)
+        self.cb_assoc_eml.setStyleSheet(checkbox_style)
+        self.cb_assoc_eml.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.cb_assoc_eml)
 
         self.cb_assoc_imz = QCheckBox("IMZ Dosyalarını İlişkilendir (.imz)")
-        self.cb_assoc_imz.setStyleSheet("border: none; color: #475569;")
-        g1_layout.addWidget(self.cb_assoc_imz)
+        self.cb_assoc_imz.setStyleSheet(checkbox_style)
+        self.cb_assoc_imz.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.cb_assoc_imz)
         
-        layout.addWidget(group1)
+        self.cb_context_menu = QCheckBox("Sağ tık menüsüne 'EypPort ile aç' seçeneğini ekle")
+        self.cb_context_menu.setStyleSheet(checkbox_style)
+        self.cb_context_menu.setCursor(Qt.CursorShape.PointingHandCursor)
+        layout.addWidget(self.cb_context_menu)
         
-        # Uygula Butonu
-        apply_btn = QPushButton("Değişiklikleri Uygula")
-        apply_btn.setFixedHeight(36)
-        apply_btn.setStyleSheet("""
+        layout.addSpacing(15)
+        
+        layout.addSpacing(10)
+        
+        # 2. Ana Buton: Ayarları Uygula ve Kaydet
+        self.apply_btn = QPushButton("Ayarları Uygula ve Kaydet")
+        self.apply_btn.setFixedHeight(46)
+        self.apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.apply_btn.setStyleSheet("""
             QPushButton {
-                background-color: #2563EB;
+                background-color: #3B82F6;
                 color: white;
-                font-weight: bold;
-                border-radius: 4px;
+                font-size: 15px;
+                font-weight: 600;
+                border-radius: 10px;
+                border: none;
             }
             QPushButton:hover {
+                background-color: #2563EB;
+            }
+            QPushButton:pressed {
                 background-color: #1D4ED8;
             }
         """)
-        apply_btn.clicked.connect(self._apply_registry_settings)
-        layout.addWidget(apply_btn)
+        self.apply_btn.clicked.connect(self._apply_registry_settings)
+        layout.addWidget(self.apply_btn)
+        
+        layout.addSpacing(10)
+        
+        # 4. İkincil Buton: Windows Varsayılan Uygulama Ayarları
+        self.windows_settings_btn = QPushButton("Windows Varsayılan Uygulama Ayarlarını Aç...")
+        self.windows_settings_btn.setFixedHeight(46)
+        self.windows_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.windows_settings_btn.setStyleSheet("""
+            QPushButton {
+                background-color: white;
+                color: #374151;
+                font-size: 14px;
+                font-weight: 500;
+                border-radius: 8px;
+                border: 1px solid #D1D5DB;
+            }
+            QPushButton:hover {
+                background-color: #F9FAFB;
+                border-color: #9CA3AF;
+            }
+        """)
+        self.windows_settings_btn.clicked.connect(self._open_windows_defaults)
+        layout.addWidget(self.windows_settings_btn)
+        
+        layout.addSpacing(20) # En alta ekstra boşluk
         
         layout.addStretch()
         return tab
+
+    def _open_windows_defaults(self):
+        """Windows Varsayılan Uygulama ayarlarını açar."""
+        try:
+            os.startfile("ms-settings:defaultapps")
+        except Exception as e:
+            QMessageBox.warning(self, "Hata", f"Windows ayarları açılamadı: {e}")
         
     def _create_help_tab(self) -> QWidget:
         tab = QWidget()
@@ -313,7 +416,12 @@ class SettingsDialog(QDialog):
     def _apply_registry_settings(self):
         """Windows Kayıt Defteri işlemlerini gerçekleştirir."""
         if sys.platform != "win32":
-            QMessageBox.warning(self, "Uyarı", "Bu özellik sadece Windows işletim sisteminde çalışır.")
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Uyarı")
+            msg.setText("Bu özellik sadece Windows işletim sisteminde çalışır.")
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
             return
             
         success = True
@@ -329,9 +437,19 @@ class SettingsDialog(QDialog):
             if exts_to_associate:
                 self._associate_files(exts_to_associate)
                 
-            QMessageBox.information(self, "Başarılı", "Sistem ayarları başarıyla güncellendi.")
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Başarılı")
+            msg.setText("Sistem ayarları başarıyla güncellendi.")
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
         except Exception as e:
-            QMessageBox.critical(self, "Hata", f"Ayarlar uygulanırken bir hata oluştu:\n{str(e)}")
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Hata")
+            msg.setText(f"Ayarlar uygulanırken bir hata oluştu:\n{str(e)}")
+            msg.setIcon(QMessageBox.Icon.Critical)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
 
     def _add_to_context_menu(self):
         """Windows Sağ Tık Menüsüne 'EypPort ile Aç' ekler."""
@@ -352,7 +470,10 @@ class SettingsDialog(QDialog):
         self._set_reg_key(winreg.HKEY_CLASSES_ROOT, r"*\shell\EypPort\command", "", command)
         self._set_reg_key(winreg.HKEY_CLASSES_ROOT, r"*\shell\EypPort", "", "EypPort ile Aç")
         
-        icon_path = str(assets_dir() / "app_icon.png")
+        icon_path = str(assets_dir() / "app_icon.ico")
+        if not os.path.exists(icon_path):
+             icon_path = str(assets_dir() / "app_icon.png")
+             
         if os.path.exists(icon_path):
              self._set_reg_key(winreg.HKEY_CLASSES_ROOT, r"*\shell\EypPort", "Icon", icon_path)
 
@@ -376,7 +497,10 @@ class SettingsDialog(QDialog):
             self._set_reg_key(winreg.HKEY_CLASSES_ROOT, f"{app_name}\\shell\\open\\command", "", command)
             self._set_reg_key(winreg.HKEY_CLASSES_ROOT, f"{app_name}", "", f"EypPort {ext.upper()[1:]} Belgesi")
             
-            icon_path = str(assets_dir() / "app_icon.png")
+            icon_path = str(assets_dir() / "app_icon.ico")
+            if not os.path.exists(icon_path):
+                icon_path = str(assets_dir() / "app_icon.png")
+                
             if os.path.exists(icon_path):
                 self._set_reg_key(winreg.HKEY_CLASSES_ROOT, f"{app_name}\\DefaultIcon", "", icon_path)
 

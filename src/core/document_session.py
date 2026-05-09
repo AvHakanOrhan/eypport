@@ -70,7 +70,7 @@ class DocumentSession:
     PRINT_CACHE_MAX = 48
     UDF_FONT_SCALE = 1.0
     UDF_LAYOUT_DEBUG = os.getenv("EYP_UDF_LAYOUT_DEBUG", "0").strip().lower() in {"1", "true", "yes", "on"}
-    UDF_PAGE_BOTTOM_GUARD_PX = 8.0
+    UDF_PAGE_BOTTOM_GUARD_PX = 12.0
     
     def __init__(self, attachment: EYPAttachment, package: EYPPackage):
         # Belge bilgileri
@@ -160,7 +160,7 @@ class DocumentSession:
     def has_multiple_pages(self) -> bool:
         return self.total_pages > 1
     
-    def get_signature_card_html(self) -> str:
+    def get_signature_card_html(self, for_print: bool = False) -> str:
         """EYP paketi imza, paraf ve mühür bilgilerini içeren birleşik kart görünümü."""
         if not self.package or not self.package.metadata:
             return self._wrap_html_pre("Üstveri bulunamadı.")
@@ -214,13 +214,12 @@ class DocumentSession:
 
             signers_html += f"""
             <div class="sig-row">
-                <div class="sig-icon signer">İ</div>
                 <div class="sig-details">
                     <div class="sig-name">{escape(s_name)}</div>
                     <div class="sig-meta">{escape(s_title)} {f"| Sertifika: {s_serial}" if s_serial else ""}</div>
                     {org_unit_html}
                     {f'<div class="sig-cert-info"><b>Makam/Sağlayıcı:</b> {escape(s_issuer)}</div>' if s_issuer else ""}
-                    <div class="sig-date">İmza Tarihi/Zamanı: {escape(s_date)}</div>
+                    <div class="sig-date-badge"><b>İmza Zamanı:</b> {escape(s_date)}</div>
                 </div>
             </div>
             """
@@ -246,7 +245,6 @@ class DocumentSession:
 
                 sealer_html += f"""
                 <div class="sig-row">
-                    <div class="sig-icon sealer">M</div>
                     <div class="sig-details">
                         <div class="sig-name">{escape(m_name)}</div>
                         <div class="sig-meta">Kurumsal Mühür (CAdES-A) | Seri: {m_serial}</div>
@@ -261,7 +259,6 @@ class DocumentSession:
             if sealer_name and sealer_name != "Belirtilmedi":
                 sealer_html = f"""
                 <div class="sig-row">
-                    <div class="sig-icon sealer">M</div>
                     <div class="sig-details">
                         <div class="sig-name">{escape(sealer_name)}</div>
                         <div class="sig-meta">Elektronik Mühür Bilgisi (XML)</div>
@@ -288,11 +285,10 @@ class DocumentSession:
                 p_s = p.get("serial", "")
                 paraf_rows += f"""
                 <div class="sig-row">
-                    <div class="sig-icon paraf">P</div>
                     <div class="sig-details">
                         <div class="sig-name">{escape(p_name)}</div>
                         <div class="sig-meta">{escape(p_t)} {f"| Seri: {p_s}" if p_s else ""}</div>
-                        {f'<div class="sig-date">{escape(p_d)}</div>' if p_d else ''}
+                        {f'<div class="sig-date-badge"><b>Paraf Zamanı:</b> {escape(p_d)}</div>' if p_d else ''}
                     </div>
                 </div>
                 """
@@ -344,6 +340,7 @@ class DocumentSession:
         .sig-name { font-size: 14px; font-weight: 700; color: #1e293b; }
         .sig-role { font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
         .sig-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
+        .sig-date-badge { font-size: 11px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 6px; display: inline-block; margin-top: 8px; }
         .sig-cert-info { font-size: 12px; color: #92400e; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; margin-top: 6px; }
         
         .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
@@ -353,6 +350,15 @@ class DocumentSession:
         
         .badge { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
         .badge-success { background: #ecfdf5; color: #065f46; }
+        
+        @media print {
+            @page { margin: 15mm; }
+            body { background: white !important; padding: 0 !important; margin: 0 !important; }
+            .container { max-width: 100% !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+            .card { border: 1px solid #e2e8f0 !important; box-shadow: none !important; border-radius: 0 !important; width: 100% !important; }
+            .verify-link { display: none !important; }
+            .badge { border: 1px solid #065f46; }
+        }
         """
         
         shield_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>'
@@ -405,10 +411,9 @@ class DocumentSession:
                     <div class="section">
                         <div class="section-title">Belgeyi Hazırlayan</div>
                         <div class="sig-row">
-                            <div class="sig-icon preparer">H</div>
                             <div class="sig-details">
                                 <div class="sig-name">{escape(preparer)}</div>
-                                <div class="sig-meta">{escape(p_title)} {f"| TCKN: {escape(p_tckn)}" if p_tckn else ""}</div>
+                                <div class="sig-meta">{escape(p_title)}</div>
                             </div>
                         </div>
                     </div>
@@ -532,7 +537,7 @@ class DocumentSession:
         try:
             # Ã–nce metni gÃ¼venli ÅŸekilde oku
             content = self._read_safe_text()
-            if content.startswith("Error: Binary Content"):
+            if content.startswith("Hata: Binary Content"):
                 return "Bu dosya ikili (binary) veri içeriyor ve XML olarak görüntülenemez."
             
             import xml.dom.minidom
@@ -650,7 +655,7 @@ class DocumentSession:
     def get_text_content(self) -> str:
         """Metin/HTML dosyasÄ±nÄ± okur."""
         content = self._read_safe_text()
-        if content.startswith("Error: Binary Content"):
+        if content.startswith("Hata: Binary Content"):
             return "Bu dosya ikili (binary) veri içeriyor ve metin olarak görüntülenemez."
         return content
 
@@ -970,11 +975,11 @@ class DocumentSession:
                             val = raw_val.decode("utf-8")
                             # Eğer UTF-8 olarak çözüldü ama içinde '' varsa veya anlamsızsa Latin-5 de denebilir
                             # Ama genellikle decode hatası verir.
-                        except UnicodeDecodeError:
+                        except UnicodeDecodeHata:
                             try:
                                 # 2. Windows-1254 (Turkish) dene
                                 val = raw_val.decode("cp1254")
-                            except UnicodeDecodeError:
+                            except UnicodeDecodeHata:
                                 # 3. Fallback
                                 val = raw_val.decode("latin-5", errors="replace")
                     
@@ -1010,7 +1015,7 @@ class DocumentSession:
                 return preview
 
         content = self._read_safe_text()
-        if not content.startswith("Error: Binary Content"):
+        if not content.startswith("Hata: Binary Content"):
             return content
 
         if not os.path.exists(self.file_path):
@@ -1042,8 +1047,8 @@ class DocumentSession:
 
         return "\n".join(lines)
 
-    def get_udf_html(self) -> str:
-        """UDF dosyasÄ±nÄ± zengin HTML Ã¶nizleme olarak dÃ¶ndÃ¼rÃ¼r."""
+    def get_udf_html(self, for_print: bool = False) -> str:
+        """UDF dosyasını zengin HTML önizleme olarak döndürür."""
         if not self.is_udf:
             return ""
 
@@ -1089,7 +1094,7 @@ class DocumentSession:
 
                 if info.profile == "content_xml" and info.content_xml_name:
                     content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
-                    if content_xml and not content_xml.startswith("Error:"):
+                    if content_xml and not content_xml.startswith("Hata:"):
                         cdata_preview = self._extract_udf_cdata_from_xml(content_xml)
                         if cdata_preview and cdata_preview.lstrip().lower().startswith(r"{\rtf"):
                             rtf_html = self._rtf_to_html(cdata_preview)
@@ -1110,7 +1115,7 @@ class DocumentSession:
                             styles=self._extract_udf_styles(root),
                         )
                         rendered_html = self._render_udf_document_html(root, context)
-                        if parse_warning:
+                        if parse_warning and not for_print:
                             return self._inject_udf_parse_warning(rendered_html, parse_warning)
                         return rendered_html
 
@@ -1133,7 +1138,7 @@ class DocumentSession:
                 preview_sections = []
                 if info.content_xml_name:
                     content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
-                    if content_xml and not content_xml.startswith("Error:"):
+                    if content_xml and not content_xml.startswith("Hata:"):
                         preview_sections.append(
                             self._build_udf_content_xml_preview(info.content_xml_name, content_xml)
                         )
@@ -1150,7 +1155,7 @@ class DocumentSession:
 
                 for name in xml_candidates[:2]:
                     content = self._read_zip_entry_text(zf, name)
-                    if not content or content.startswith("Error:"):
+                    if not content or content.startswith("Hata:"):
                         continue
                     preview_sections.append(
                         f"XML Ã–nizleme: {name}\n{self._format_xml_preview(content, limit=4000)}"
@@ -1159,7 +1164,7 @@ class DocumentSession:
                 if not preview_sections:
                     for name in text_candidates[:2]:
                         content = self._read_zip_entry_text(zf, name)
-                        if not content or content.startswith("Error:"):
+                        if not content or content.startswith("Hata:"):
                             continue
                         preview_sections.append(
                             self._truncate_text(self._normalize_udf_text(content), limit=5000)
@@ -1190,7 +1195,7 @@ class DocumentSession:
 
         if info.profile == "content_xml" and info.content_xml_name:
             content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
-            if content_xml and not content_xml.startswith("Error:"):
+            if content_xml and not content_xml.startswith("Hata:"):
                 cdata_preview = self._extract_udf_cdata_from_xml(content_xml)
                 if cdata_preview and cdata_preview.lstrip().lower().startswith(r"{\rtf"):
                     rtf_html = self._rtf_to_html(cdata_preview)
@@ -1241,7 +1246,7 @@ class DocumentSession:
         preview_sections = []
         if info.content_xml_name:
             content_xml = self._read_zip_entry_text(zf, info.content_xml_name)
-            if content_xml and not content_xml.startswith("Error:"):
+            if content_xml and not content_xml.startswith("Hata:"):
                 preview_sections.append(
                     self._build_udf_content_xml_preview(info.content_xml_name, content_xml)
                 )
@@ -1258,7 +1263,7 @@ class DocumentSession:
 
         for name in xml_candidates[:2]:
             content = self._read_zip_entry_text(zf, name)
-            if not content or content.startswith("Error:"):
+            if not content or content.startswith("Hata:"):
                 continue
             preview_sections.append(
                 f"XML Ã–nizleme: {name}\n{self._format_xml_preview(content, limit=4000)}"
@@ -1267,7 +1272,7 @@ class DocumentSession:
         if not preview_sections:
             for name in text_candidates[:2]:
                 content = self._read_zip_entry_text(zf, name)
-                if not content or content.startswith("Error:"):
+                if not content or content.startswith("Hata:"):
                     continue
                 preview_sections.append(
                     self._truncate_text(self._normalize_udf_text(content), limit=5000)
@@ -1550,19 +1555,23 @@ class DocumentSession:
       overflow: hidden;
     }}
     @media print {{
-      body {{ background: #fff !important; }}
+      body {{ background: white !important; margin: 0 !important; }}
       .udf-page-wrap {{ 
         margin: 0 !important; 
+        box-shadow: none !important; 
+        width: 100% !important; 
         padding: 0 !important;
         page-break-after: always !important;
         break-after: page !important;
       }}
       .udf-page {{ 
-        border-top: none !important; 
-        box-shadow: none !important;
-        margin: 0 !important;
+        box-shadow: none !important; 
+        margin: 0 !important; 
+        border: none !important; 
       }}
       .udf-page-separator {{ display: none !important; }}
+      .udf-page-watermark {{ opacity: 0.12 !important; }}
+      .udf-warning-banner {{ display: none !important; }}
     }}
     .udf-page-background {{
       position: absolute;
@@ -1633,6 +1642,7 @@ class DocumentSession:
       word-break: break-word;
       position: relative;
       z-index: 1;
+      font-family: "Times New Roman", serif; /* Enforce serif look */
     }}
     .udf-body-flow {{
       position: relative;
@@ -1779,12 +1789,15 @@ class DocumentSession:
       const pageBottomLimit = (page) => {{
         let limit = page.clientHeight - 8;
         const footer = page.querySelector('.udf-footer');
-        if (footer && footer.textContent && footer.textContent.trim()) {{
-          limit = Math.min(limit, footer.offsetTop - 2);
+        if (footer) {{
+          const footerText = footer.textContent ? footer.textContent.trim() : "";
+          if (footerText) {{
+            limit = Math.min(limit, footer.offsetTop - 2);
+          }}
         }}
         const validation = page.querySelector('.udf-validation-footer');
-        if (validation && validation.textContent && validation.textContent.trim()) {{
-          limit = Math.min(limit, validation.offsetTop - 2);
+        if (validation) {{
+          limit = Math.min(limit, validation.offsetTop - 4);
         }}
         return limit;
       }};
@@ -3211,7 +3224,9 @@ class DocumentSession:
         if any(self._udf_footer_has_visible_page_number(section) for section in applicable_footers):
             footer_reserve += self._pt_to_px(3.0)
         if has_validation_footer:
-            footer_reserve += self._pt_to_px(6.0)
+            # Increase reserve further to 20pt to handle wider font fallbacks (like Arial) 
+            # and provide a clear visual gap.
+            footer_reserve += self._pt_to_px(20.0)
 
         # Keep a small bottom safety guard so WebEngine's real line wrapping does not
         # leave clipped glyph tails on page boundaries.
@@ -3499,8 +3514,9 @@ class DocumentSession:
         
         font_size = max(6.0, self._estimate_udf_paragraph_font_size(paragraph))
         font_scale = 12.0 / font_size
-        # 90 çok muhafazakar kalıp satır sayısını şişirebiliyor; erken page-break'i azalt.
-        base_chars = 102.0 * font_scale
+        # Reduce from 102 to 92 to be more conservative. 
+        # This accounts for wider font fallbacks like Arial and prevents overflow.
+        base_chars = 92.0 * font_scale
         return max(20, int(base_chars - indent_penalty))
 
     def _estimate_udf_paragraph_font_size(self, paragraph: ET.Element) -> float:
@@ -3660,7 +3676,7 @@ class DocumentSession:
         try:
             start = int(float(element.attrib.get("startOffset", "0")))
             length = int(float(element.attrib.get("length", "0")))
-        except ValueError:
+        except ValueHata:
             return ""
 
         if length <= 0 or start < 0:
@@ -4004,7 +4020,9 @@ class DocumentSession:
         size = element.attrib.get("size")
 
         if family:
-            styles.append(f"font-family:'{family}'")
+            if family.lower() == "dialog":
+                family = "Times New Roman"
+            styles.append(f"font-family:'{family}', 'Times New Roman', serif")
         if size:
             css_size = self._udf_css_font_size(self._safe_float(size))
             if css_size > 0:
@@ -4049,14 +4067,14 @@ class DocumentSession:
                 # Null byte veya yoğun non-printable karakter varsa binary sayalım
                 # ASN.1 imzalar için 0x30 0x82 kontrolü gibi spesifik kontroller de eklenebilir
                 if b'\x00' in chunk:
-                    return "Error: Binary Content (Null bytes detected)"
+                    return "Hata: Binary Content (Null bytes detected)"
                 
                 # Basit bir oran kontrolü: printable olmayan karakterlerin oranı
                 text_chars = bytearray({7, 8, 9, 10, 12, 13, 27} | set(range(0x20, 0x100)))
                 non_printable = [b for b in chunk if b not in text_chars]
                 if len(non_printable) > len(chunk) * 0.3:
                      # Eğer çok fazla non-printable varsa ve PDF/Görsel değilse binary diyelim
-                     return "Error: Binary Content (High non-printable density)"
+                     return "Hata: Binary Content (High non-printable density)"
         except Exception:
             pass
 
@@ -4111,7 +4129,7 @@ class DocumentSession:
         try:
             root = ET.fromstring(content)
             return root, cdata_text or self._extract_content_cdata(root), ""
-        except Exception as first_error:
+        except Exception as first_Hata:
             sanitized = self._sanitize_udf_content_xml_for_parse(content)
             if sanitized != content:
                 try:
@@ -4419,7 +4437,7 @@ class DocumentSession:
         for match in re.finditer(r"\{\\f(\d+)[^;{}]*\s([^;{}]+);", group):
             try:
                 idx = int(match.group(1))
-            except ValueError:
+            except ValueHata:
                 continue
             family = " ".join((match.group(2) or "").split()).strip()
             if family:
@@ -4494,7 +4512,7 @@ class DocumentSession:
     def _inject_udf_parse_warning(self, html: str, warning: str) -> str:
         """Zengin UDF Ã¶nizlemesine kÄ±sa parse uyarÄ±sÄ± ekler."""
         banner = (
-            '<div style="max-width:840px;margin:16px auto 0;padding:10px 14px;'
+            '<div class="udf-warning-banner" style="max-width:840px;margin:16px auto 0;padding:10px 14px;'
             'box-sizing:border-box;border-left:4px solid #d97706;'
             'background:#fff7ed;color:#7c2d12;font:13px Arial, sans-serif;">'
             f"{escape(warning)}</div>"
@@ -4508,19 +4526,19 @@ class DocumentSession:
         try:
             raw = zip_file.read(name)
         except Exception as e:
-            return f"Error: {e}"
+            return f"Hata: {e}"
 
         if name.lower().endswith("content.xml"):
             try:
                 return raw.decode("utf-8")
-            except UnicodeDecodeError:
+            except UnicodeDecodeHata:
                 pass
 
         encodings = ['utf-8', 'windows-1254', 'utf-16', 'iso-8859-9', 'latin5']
         for enc in encodings:
             try:
                 return raw.decode(enc)
-            except UnicodeDecodeError:
+            except UnicodeDecodeHata:
                 continue
 
         return raw.decode('utf-8', errors='replace')
@@ -4580,7 +4598,7 @@ class DocumentSession:
             return {}
 
         props_xml = self._read_zip_entry_text(zip_file, props_name)
-        if not props_xml or props_xml.startswith("Error:"):
+        if not props_xml or props_xml.startswith("Hata:"):
             return {}
 
         try:
@@ -5148,7 +5166,7 @@ class DocumentSession:
                 continue
             try:
                 numbers.append(float(chunk))
-            except ValueError:
+            except ValueHata:
                 continue
         return numbers
 
@@ -5383,11 +5401,11 @@ class DocumentSession:
     
     @property
     def source_info(self) -> str:
-        """Kaynak bilgi satÄ±rÄ± (viewer Ã¼stÃ¼nde gÃ¶sterilir)."""
-        render_type = "QPixmap" if self.is_pdf else ("Text" if self.is_xml or self.is_text or self.is_signature or self.is_udf else "N/A")
-        return (f"Source: {self.attachment.relative_path} | "
-                f"Type: {self.category.upper()} | "
-                f"Render: [{render_type}]")
+        """Kaynak bilgi satırı (viewer üstünde gösterilir)."""
+        render_type = "Sayfa/Resim" if self.is_pdf else ("Metin/HTML" if self.is_html or self.is_text or self.is_xml or self.is_udf or self.is_sig_card else "Bilinmiyor")
+        return (f"Kaynak: {self.attachment.relative_path} | "
+                f"Tür: {self.category.upper()} | "
+                f"Yöntem: [{render_type}]")
     
     @property
     def tab_title(self) -> str:

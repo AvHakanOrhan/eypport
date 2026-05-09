@@ -71,9 +71,13 @@ class ReceiversDialog(QDialog):
             
         layout.addWidget(self.list_widget)
         
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-        buttons.accepted.connect(self.accept)
-        layout.addWidget(buttons)
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        ok_btn = QPushButton("Tamam")
+        ok_btn.setFixedWidth(100)
+        ok_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(ok_btn)
+        layout.addLayout(btn_layout)
 
 
 class MetadataPanel(QWidget):
@@ -405,7 +409,7 @@ class MetadataPanel(QWidget):
         if text and text != "—":
             clipboard = QApplication.clipboard()
             clipboard.setText(text)
-            self.copy_id_btn.setToolTip("Kopyalandi!")
+            self.copy_id_btn.setToolTip("Kopyalandı!")
     
     def _copy_sayi(self):
         """Sayı numarasını panoya kopyalar."""
@@ -413,4 +417,4 @@ class MetadataPanel(QWidget):
         if text and text != "—":
             clipboard = QApplication.clipboard()
             clipboard.setText(text)
-            self.copy_sayi_btn.setToolTip("Kopyalandi!")
+            self.copy_sayi_btn.setToolTip("Kopyalandı!")

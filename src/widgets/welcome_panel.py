@@ -30,35 +30,53 @@ class WelcomePanel(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(16)
+        layout.setSpacing(24)
         
+        # ── Ana başlık (Orantı düzeltildi: 120px) ──
+        title = QLabel("EYP PORT")
+        title.setObjectName("welcomeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("""
+            QLabel {
+                font-size: 58px;
+                font-weight: 800;
+                color: #1F2937;
+                font-family: 'Segoe UI', sans-serif;
+            }
+        """)
+        layout.addWidget(title)
+        layout.addSpacing(10)
+
         # ── İkon ──
         icon_label = QLabel()
-        icon_path = str(assets_dir() / "app_icon.png")
+        home_logo_path = assets_dir() / "home_logo.png"
+        app_icon_path = assets_dir() / "app_icon.png"
+        
+        icon_path = str(home_logo_path if home_logo_path.exists() else app_icon_path)
         pix = QPixmap(icon_path)
+        
         if not pix.isNull():
-            # 1. Önce dış boşlukları daraltıyoruz (%88 oranında tutuyoruz)
-            w, h = pix.width(), pix.height()
-            crop_size = int(min(w, h) * 0.88)
-            cx, cy = w // 2, h // 2
-            pix = pix.copy(cx - crop_size // 2, cy - crop_size // 2, crop_size, crop_size)
-            
-            # 2. Köşeleri yuvarlatıp dışını şeffaf yapıyoruz
-            size = 320
-            target = QPixmap(size, size)
-            target.fill(Qt.GlobalColor.transparent)
-            
-            painter = QPainter(target)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            
-            path = QPainterPath()
-            # Logodaki kartın yuvarlaklığına uygun bir radius (yaklaşık %18)
-            radius = size * 0.18
-            path.addRoundedRect(0, 0, size, size, radius, radius)
-            
-            painter.setClipPath(path)
-            painter.drawPixmap(0, 0, pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-            painter.end()
+            size = 300 # Biraz daha belirgin olması için boyutu artırdık
+            if icon_path == str(home_logo_path):
+                # Yeni logo 3D ve şeffaf olduğu için direkt ölçeklendiriyoruz
+                target = pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            else:
+                # Eski logo için yuvarlatma ve kırpma mantığını koruyoruz
+                w, h = pix.width(), pix.height()
+                crop_size = int(min(w, h) * 0.88)
+                cx, cy = w // 2, h // 2
+                pix = pix.copy(cx - crop_size // 2, cy - crop_size // 2, crop_size, crop_size)
+                
+                target = QPixmap(size, size)
+                target.fill(Qt.GlobalColor.transparent)
+                painter = QPainter(target)
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                path = QPainterPath()
+                radius = size * 0.18
+                path.addRoundedRect(0, 0, size, size, radius, radius)
+                painter.setClipPath(path)
+                painter.drawPixmap(0, 0, pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                painter.end()
             
             icon_label.setPixmap(target)
         else:
@@ -66,47 +84,56 @@ class WelcomePanel(QWidget):
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(icon_label)
         
-        # ── Ana başlık ──
-        title = QLabel("EypPort")
-        title.setObjectName("welcomeTitle")
-        title.setFont(QFont("Segoe UI", 48, QFont.Weight.Bold))
-        title.setStyleSheet("letter-spacing: 2px; color: #0F172A;")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
-        
-        # ── Alt başlık ──
+        # ── Alt başlık (Orantı düzeltildi: 20px) ──
         subtitle = QLabel("E-Yazışma Paketlerini (EYP), e-posta iletilerini (EML) ve KEP iletilerini (EML)\ngörüntüleyin; eklerini inceleyin, yazdırın ve dışa aktarın.")
         subtitle.setObjectName("welcomeSubtitle")
-        subtitle.setFont(QFont("Segoe UI", 13))
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        subtitle.setStyleSheet("""
+            QLabel {
+                font-size: 14px;
+                color: #4B5563;
+                line-height: 1.5;
+                font-family: 'Segoe UI', sans-serif;
+            }
+        """)
         layout.addWidget(subtitle)
         
         # ── Boşluk ──
-        layout.addSpacing(15)
+        layout.addSpacing(20)
         
-        # ── Dosya Seç butonu ──
-        self.browse_btn = QPushButton("  Bir Dosya veya Paket Seçin")
-        self.browse_btn.setIcon(get_icon("folder-open", "#FFFFFF", 18))
+        # ── Dosya Seç butonu (Boyutlar %30 küçültüldü) ──
+        self.browse_btn = QPushButton("   Bir Dosya veya Paket Seçin")
+        self.browse_btn.setIcon(get_icon("folder-open", "#FFFFFF", 20))
         self.browse_btn.setObjectName("browseButton")
-        self.browse_btn.setFixedSize(260, 48)
+        self.browse_btn.setFixedSize(240, 50)
         self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.browse_btn.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        self.browse_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #558BFF;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                font-family: 'Segoe UI', sans-serif;
+                border-radius: 10px;
+                border: none;
+                padding: 0 15px;
+            }
+            QPushButton:hover {
+                background-color: #427BFF;
+            }
+            QPushButton:pressed {
+                background-color: #356EFF;
+            }
+        """)
         self.browse_btn.clicked.connect(self.file_browse_requested.emit)
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
-        
-        # ── Desteklenen formatlar ──
-        formats_label = QLabel("EYP, EML ve UDF formatları tam uyumlu desteklenir")
-        formats_label.setObjectName("welcomeFormats")
-        formats_label.setFont(QFont("Segoe UI", 9))
-        formats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(formats_label)
     
     # ── Sürükle-Bırak ──
     def dragEnterEvent(self, event: QDragEnterEvent):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 path = url.toLocalFile().lower()
-                if path.endswith('.eyp') or path.endswith('.zip') or path.endswith('.udf'):
+                if path.endswith(('.eyp', '.zip', '.udf', '.tif', '.tiff')):
                     event.acceptProposedAction()
                     self.setProperty("dragOver", True)
                     self.style().polish(self)
@@ -123,6 +150,6 @@ class WelcomePanel(QWidget):
         
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith('.eyp') or path.lower().endswith('.zip') or path.lower().endswith('.udf'):
+            if path.lower().endswith(('.eyp', '.zip', '.udf', '.tif', '.tiff')):
                 self.file_dropped.emit(path)
                 return

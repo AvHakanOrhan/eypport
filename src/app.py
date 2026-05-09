@@ -421,8 +421,8 @@ class EypPortApp(QMainWindow):
             else:
                 self.resize(w, h)
         
-        # Uygulama İkonu (Görev çubuğunda büyük görünmesi için kırpılmış versiyonu kullanıyoruz)
-        icon_path = str(assets_dir() / "app_icon_system.png")
+        # Uygulama İkonu (Görev çubuğu için .ico dosyasını kullanıyoruz)
+        icon_path = str(assets_dir() / "app_icon.ico")
         if not os.path.exists(icon_path):
              icon_path = str(assets_dir() / "app_icon.png") # Fallback
         self.setWindowIcon(QIcon(icon_path))
@@ -613,7 +613,12 @@ class EypPortApp(QMainWindow):
             elif file_kind == "package":
                 self._open_package(file_path)
             else:
-                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
+                msg = QMessageBox(self)
+                msg.setWindowTitle("Desteklenmeyen Dosya")
+                msg.setText(reason)
+                msg.setIcon(QMessageBox.Icon.Warning)
+                ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+                msg.exec()
 
     def _open_any_file(self, file_path: str):
         """Desteklenen dosya tipini uygun açma akışına yönlendirir."""
@@ -623,7 +628,12 @@ class EypPortApp(QMainWindow):
         elif file_kind == "package":
             self._open_package(file_path)
         else:
-            QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Desteklenmeyen Dosya")
+            msg.setText(reason)
+            msg.setIcon(QMessageBox.Icon.Warning)
+            ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
 
     def _open_udf_dialog(self):
         """Tek UDF dosyası seçme diyaloğu."""
@@ -644,7 +654,12 @@ class EypPortApp(QMainWindow):
                 if file_kind == "udf":
                     self._open_udf_file(file_path)
                 else:
-                    QMessageBox.warning(self, "Desteklenmeyen UDF", reason)
+                    msg = QMessageBox(self)
+                    msg.setWindowTitle("Desteklenmeyen UDF")
+                    msg.setText(reason)
+                    msg.setIcon(QMessageBox.Icon.Warning)
+                    ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+                    msg.exec()
 
     def _open_udf_file(self, file_path: str):
         """Tek başına duran UDF dosyasını görüntüleyiciye açar."""
@@ -714,9 +729,6 @@ class EypPortApp(QMainWindow):
             self._settings.add_recent_file(file_path)
             self._update_ui_for_package(package)
             
-        except Exception as e:
-            self._show_error("Paket Açma Hatası", str(e))
-            
         except FileNotFoundError as e:
             self._show_error("Dosya Bulunamadı", str(e))
         except ValueError as e:
@@ -733,41 +745,9 @@ class EypPortApp(QMainWindow):
         self.viewer_panel.set_zoom(value)
 
     def _on_active_package_changed(self, package: Optional[EYPPackage]):
-        # Ana paket değiştiğinde window title güncellenebilir
-        pass
-
-    def _export_all(self):
-        if not self._current_package: return
-        output_dir = QFileDialog.getExistingDirectory(self, "Dışa Aktarma Dizini Seçin")
-        if output_dir:
-            count = self._exporter.export_all(self._current_package, output_dir)
-            QMessageBox.information(self, "Dışa Aktarma", f"{count} dosya başarıyla aktarıldı.")
-
-    def _print_current(self):
-        session = self.viewer_panel.get_current_session()
-        if not session:
-            QMessageBox.warning(self, "Yazdırma", "Yazdırılabilir belge bulunamadı.")
-            return
-            
-        from PySide6.QtPrintSupport import QPrinter, QPrintDialog
-        self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self._current_qprinter.setDocName(session.file_name)
-        
-        dialog = QPrintDialog(self._current_qprinter, self)
-        if dialog.exec() == QPrintDialog.DialogCode.Accepted:
-            doc_tab = viewer.tab_widget.currentWidget()
-            if hasattr(doc_tab, 'page'):
-                 doc_tab.page().print(self._current_qprinter, lambda ok: self.status_bar.set_signature_status("Yazdırma tamamlandı.", True) if ok else None)
-            elif hasattr(doc_tab, 'print_'):
-                 doc_tab.print_(self._current_qprinter)
-                 self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
-                 
-    def _on_active_package_changed(self, package: Optional[EYPPackage]):
         # Sekmeli yapıda viewer_panel focus değişimi direkt tetiklenmez, 
         # biz tab_changed üzerinden yönetiyoruz.
         pass
-    
-    # ═══════════════════════════════════════════════════════════
     # DIŞA AKTARMA VE YAZDIRMA
     # ═══════════════════════════════════════════════════════════
     
@@ -781,37 +761,62 @@ class EypPortApp(QMainWindow):
         )
         
         if output_dir:
-            count = self._exporter.export_all(self._current_package, output_dir)
-            QMessageBox.information(
-                self, "Dışa Aktarma",
-                f"{count} dosya başarıyla aktarıldı.\n\n{output_dir}"
-            )
+            count = self._handler.export_package(self._current_package, output_dir)
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Dışa Aktarma")
+            msg.setText(f"{count} dosya başarıyla aktarıldı.\n\n{output_dir}")
+            msg.setIcon(QMessageBox.Icon.Information)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
     
     def _print_current(self):
         """Aktif belgeyi yazdırır."""
         session = self.viewer_panel.get_current_session()
         if not session:
-            QMessageBox.warning(self, "Yazdırma", "Yazdırılabilir belge bulunamadı.")
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Yazdırma")
+            msg.setText("Yazdırılacak aktif bir belge bulunamadı.")
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
             return
             
-        if session.is_html or session.is_text or session.is_xml or session.is_udf:
+        if session.is_html or session.is_text or session.is_xml or session.is_udf or session.is_sig_card:
             doc_tab = self.viewer_panel.tab_widget.currentWidget()
             if doc_tab:
                 from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+                from PySide6.QtCore import QTimer, QMarginsF
+                from PySide6.QtGui import QPageLayout
                 
-                # Asenkron WebEngine yazdırma işleminde QPrinter'ın çöp toplayıcı tarafından
-                # imha edilip programı çökertmesini önlemek için uygulamaya bağlıyoruz.
                 self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
                 self._current_qprinter.setDocName(session.file_name)
+
+                # Yazıcıya fiziksel marjinleri zorla (SADECE imza kartı ise)
+                if session.is_sig_card:
+                    self._current_qprinter.setPageLayout(
+                        QPageLayout(
+                            self._current_qprinter.pageLayout().pageSize(),
+                            self._current_qprinter.pageLayout().orientation(),
+                            QMarginsF(15, 15, 15, 15),
+                            QPageLayout.Unit.Millimeter
+                        )
+                    )
                 
                 dialog = QPrintDialog(self._current_qprinter, self)
                 dialog.setWindowTitle("Yazdır")
+                
                 if dialog.exec() == QPrintDialog.DialogCode.Accepted:
                     def _finish_web_print(ok: bool):
                         if ok:
                             self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
+                            msg = QMessageBox(self)
+                            msg.setWindowTitle("Yazdırma")
+                            msg.setText("Belge başarıyla yazıcıya gönderildi.")
+                            msg.setIcon(QMessageBox.Icon.Information)
+                            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+                            msg.exec()
                         else:
-                            self.status_bar.set_signature_status("Yazdırma tamamlanamadı.", False)
+                            msg.exec()
                         self._current_qprinter = None
 
                     def _start_web_print():
@@ -824,7 +829,12 @@ class EypPortApp(QMainWindow):
             return
 
         if not session.is_pdf and not session.is_visual:
-            QMessageBox.warning(self, "Yazdırma", "Bu format henüz yazdırmayı desteklemiyor.")
+            msg = QMessageBox(self)
+            msg.setWindowTitle("Yazdırma")
+            msg.setText("Bu format henüz yazdırmayı desteklemiyor.")
+            msg.setIcon(QMessageBox.Icon.Warning)
+            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+            msg.exec()
             return
         
         # Tüm sayfaların pixmap'lerini topla (PDF/Resim için)
@@ -835,7 +845,16 @@ class EypPortApp(QMainWindow):
                 pixmaps.append(pixmap)
         
         if pixmaps:
-            self._printer.print_pixmaps(pixmaps, self, session.file_name)
+            if self._printer.print_pixmaps(pixmaps, self, session.file_name):
+                msg = QMessageBox(self)
+                msg.setWindowTitle("Yazdırma")
+                msg.setText("Belge başarıyla yazıcıya gönderildi.")
+                msg.setIcon(QMessageBox.Icon.Information)
+                msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+                msg.exec()
+                self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
+            else:
+                self.status_bar.set_signature_status("Yazdırma iptal edildi veya hata oluştu.", False)
     
     def _show_settings(self):
         """Ayarlar diyaloğunu gösterir."""
@@ -896,7 +915,12 @@ class EypPortApp(QMainWindow):
                         continue
                     self._open_package(file_path)
                     break
-                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
+                msg = QMessageBox(self)
+                msg.setWindowTitle("Desteklenmeyen Dosya")
+                msg.setText(reason)
+                msg.setIcon(QMessageBox.Icon.Warning)
+                msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+                msg.exec()
     
     # ═══════════════════════════════════════════════════════════
     # PENCERE YAŞAM DÖNGÜSÜ
@@ -923,5 +947,10 @@ class EypPortApp(QMainWindow):
     
     def _show_error(self, title: str, message: str):
         """Hata mesajı gösterir."""
-        QMessageBox.critical(self, title, message)
+        msg = QMessageBox(self)
+        msg.setWindowTitle(title)
+        msg.setText(message)
+        msg.setIcon(QMessageBox.Icon.Critical)
+        ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+        msg.exec()
         self.status_bar.set_signature_status(f"Hata: {message[:50]}", False)

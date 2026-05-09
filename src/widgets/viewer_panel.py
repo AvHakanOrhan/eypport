@@ -30,13 +30,35 @@ from ..core.models import EYPAttachment, EYPPackage
 from ..core.pdf_renderer import PDFRenderer
 from ..utils.lucide_icons import get_icon, get_pixmap
 
-# Optional: QtWebEngine for HTML/UDF support
 try:
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWebEngineCore import QWebEngineSettings, QWebEnginePage
     WEBENGINE_AVAILABLE = True
 except ImportError:
     WEBENGINE_AVAILABLE = False
+
+
+if WEBENGINE_AVAILABLE:
+    class TurkishWebView(QWebEngineView):
+        """Sağ tık menüsü Türkçeleştirilmiş WebEngineView."""
+        def contextMenuEvent(self, event):
+            menu = self.page().createStandardContextMenu()
+            for action in menu.actions():
+                txt = action.text().lower()
+                if "copy" in txt: action.setText("Kopyala")
+                elif "select" in txt and "all" in txt: action.setText("Tümünü Seç")
+                elif "paste" in txt: action.setText("Yapıştır")
+                elif "cut" in txt: action.setText("Kes")
+                elif "print" in txt: action.setText("Yazdır...")
+                elif "save" in txt and "as" in txt: action.setText("Farklı Kaydet...")
+                elif "reload" in txt: action.setText("Yeniden Yükle")
+                elif "back" in txt: action.setText("Geri")
+                elif "forward" in txt: action.setText("İleri")
+                elif "stop" in txt: action.setText("Durdur")
+            menu.exec(event.globalPos())
+else:
+    class TurkishWebView(object):
+        pass
 
 
 class ExternalWebPage(QWebEnginePage):
@@ -46,6 +68,18 @@ class ExternalWebPage(QWebEnginePage):
             QDesktopServices.openUrl(url)
             return False
         return super().acceptNavigationRequest(url, _type, isMainFrame)
+
+    def chooseCustomContextMenu(self, menu, data):
+        """Web sayfasındaki sağ tık menüsünü Türkçeleştirir."""
+        for action in menu.actions():
+            if action.text() == "&Copy": action.setText("Kopyala")
+            elif action.text() == "Select &All": action.setText("Tümünü Seç")
+            elif action.text() == "Save &as...": action.setText("Farklı Kaydet...")
+            elif action.text() == "&Print...": action.setText("Yazdır...")
+            # Gereksiz/İngilizce kalan diğerlerini temizle veya Türkçeleştir
+            elif action.isSeparator(): continue
+            elif action.text() in ["Back", "Forward", "Reload", "Stop"]: 
+                action.setVisible(False)
 
 
 class PDFGraphicsView(QGraphicsView):
@@ -281,6 +315,7 @@ class DocumentTab(QWidget):
     """Tek bir belge sekmesi — kaynak bilgisi + PDF görüntüleyici."""
     
     zoom_changed = Signal(int)
+    close_all_requested = Signal()
     
     def __init__(self, session: DocumentSession, parent=None, package=None):
         super().__init__(parent)
@@ -374,7 +409,7 @@ class DocumentTab(QWidget):
             # Dava bilgileri XML'i veya HTML/UDF/Signature/SigCard → WebEngine kullan
             if self.session.is_html or self.session.is_udf or self.session.is_signature or self.session.is_sig_card or (self.session.is_xml and self.session.is_dava_xml):
                 if WEBENGINE_AVAILABLE:
-                    self.web_view = QWebEngineView()
+                    self.web_view = TurkishWebView()
                     self.web_view.setPage(ExternalWebPage(self.web_view))
                     self.web_view.loadStarted.connect(self._on_web_load_started)
                     self.web_view.loadFinished.connect(self._on_web_load_finished)
@@ -383,6 +418,9 @@ class DocumentTab(QWidget):
                     settings = self.web_view.settings()
                     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
                     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+                    
+                    # Sağ tık menüsü Türkçeleştirme için sinyal/event bağlantısı
+                    self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
                     
                     self.doc_layout.addWidget(self.web_view)
                 else:
@@ -408,6 +446,11 @@ class DocumentTab(QWidget):
                     self.text_view.setFont(font)
                 elif isinstance(self.text_view, QTextBrowser) and getattr(self, "_html_fallback_mode", False):
                     self.text_view.document().setDefaultFont(QFont("Segoe UI", 10))
+                
+                # Standart sağ tık menüsünü Türkçeleştir
+                self.text_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                self.text_view.customContextMenuRequested.connect(self._show_custom_context_menu)
+                
                 self.doc_layout.addWidget(self.text_view)
         else:
             # Desteklenmeyen format
@@ -429,6 +472,28 @@ class DocumentTab(QWidget):
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         label_style = "color: #475569; font-size: 11px; font-weight: bold;"
+
+        # 0. Tümünü Kapat (Sadece birden fazla sekme varsa anlamlı ama her zaman gösterilebilir)
+        close_all_container = QWidget()
+        close_all_layout = QVBoxLayout(close_all_container)
+        close_all_layout.setContentsMargins(0, 0, 0, 0)
+        close_all_layout.setSpacing(4)
+
+        close_all_btn = QPushButton()
+        close_all_btn.setFixedSize(48, 48)
+        close_all_btn.setIcon(get_icon("x-circle", "#DC2626", 24))
+        close_all_btn.setIconSize(QSize(24, 24))
+        close_all_btn.setObjectName("udfSideButton")
+        close_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_all_btn.clicked.connect(self.close_all_requested.emit)
+        close_all_layout.addWidget(close_all_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        close_all_label = QLabel("Tümünü\nKapat")
+        close_all_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        close_all_label.setStyleSheet(label_style)
+        close_all_layout.addWidget(close_all_label)
+
+        layout.addWidget(close_all_container)
 
         # 1. Yazdır
         print_container = QWidget()
@@ -513,8 +578,16 @@ class DocumentTab(QWidget):
 
             open_btn = QPushButton()
             open_btn.setFixedSize(48, 48)
-            open_btn.setIcon(get_icon("external-link", "#475569", 24))
-            open_btn.setIconSize(QSize(24, 24))
+            from PySide6.QtGui import QIcon, QPixmap
+            from ..utils.paths import assets_dir
+            pix = QPixmap(str(assets_dir() / "UDF_file_icon.png"))
+            if not pix.isNull():
+                open_btn.setIcon(QIcon(pix))
+                open_btn.setIconSize(QSize(32, 32))
+            else:
+                open_btn.setIcon(get_icon("external-link", "#475569", 24))
+                open_btn.setIconSize(QSize(24, 24))
+
             open_btn.setObjectName("udfSideButton")
             open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             open_btn.clicked.connect(self._open_external)
@@ -527,27 +600,27 @@ class DocumentTab(QWidget):
 
             layout.addWidget(open_container)
 
-            # Overlay Debug
-            overlay_container = QWidget()
-            overlay_layout = QVBoxLayout(overlay_container)
-            overlay_layout.setContentsMargins(0, 0, 0, 0)
-            overlay_layout.setSpacing(4)
+            # 3b. HTML Kopyala (Geçici - İstek Üzerine)
+            copy_html_container = QWidget()
+            copy_html_layout = QVBoxLayout(copy_html_container)
+            copy_html_layout.setContentsMargins(0, 0, 0, 0)
+            copy_html_layout.setSpacing(4)
 
-            overlay_btn = QPushButton()
-            overlay_btn.setFixedSize(48, 48)
-            overlay_btn.setIcon(get_icon("layers", "#475569", 24))
-            overlay_btn.setIconSize(QSize(24, 24))
-            overlay_btn.setObjectName("udfSideButton")
-            overlay_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            overlay_btn.clicked.connect(self._open_overlay_debug)
-            overlay_layout.addWidget(overlay_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+            copy_html_btn = QPushButton()
+            copy_html_btn.setFixedSize(48, 48)
+            copy_html_btn.setIcon(get_icon("code", "#2563EB", 24))
+            copy_html_btn.setIconSize(QSize(24, 24))
+            copy_html_btn.setObjectName("udfSideButton")
+            copy_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            copy_html_btn.clicked.connect(self._copy_udf_html)
+            copy_html_layout.addWidget(copy_html_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-            overlay_label = QLabel("Overlay\nDebug")
-            overlay_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            overlay_label.setStyleSheet(label_style)
-            overlay_layout.addWidget(overlay_label)
+            copy_html_label = QLabel("HTML\nKopyala")
+            copy_html_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            copy_html_label.setStyleSheet(label_style)
+            copy_html_layout.addWidget(copy_html_label)
 
-            layout.addWidget(overlay_container)
+            layout.addWidget(copy_html_container)
 
         # 4. PDF için Adobe Acrobat
         if self.session.is_pdf:
@@ -558,9 +631,16 @@ class DocumentTab(QWidget):
 
             adobe_btn = QPushButton()
             adobe_btn.setFixedSize(48, 48)
-            # PDF ikonu Lucide'da 'file-type-2' veya 'file-text' olabilir, ben 'file-text' kullanacağım
-            adobe_btn.setIcon(get_icon("file-text", "#DC2626", 24))
-            adobe_btn.setIconSize(QSize(24, 24))
+            from PySide6.QtGui import QIcon, QPixmap
+            from ..utils.paths import assets_dir
+            pix = QPixmap(str(assets_dir() / "PDF_file_icon.svg.png"))
+            if not pix.isNull():
+                adobe_btn.setIcon(QIcon(pix))
+                adobe_btn.setIconSize(QSize(32, 32))
+            else:
+                adobe_btn.setIcon(get_icon("file-text", "#DC2626", 24))
+                adobe_btn.setIconSize(QSize(24, 24))
+            
             adobe_btn.setObjectName("udfSideButton")
             adobe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             adobe_btn.clicked.connect(self._open_external)
@@ -576,6 +656,39 @@ class DocumentTab(QWidget):
         layout.addStretch()
         return panel
     
+    def _copy_udf_html(self):
+        """UDF'den oluşturulan HTML kodunu panoya kopyalar."""
+        try:
+            html = self.session.get_udf_html()
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(html)
+            
+            # Status bar'a mesaj gönder
+            main_win = next((w for w in QApplication.topLevelWidgets() if hasattr(w, 'status_bar')), None)
+            if main_win and main_win.status_bar:
+                main_win.status_bar.set_signature_status("HTML içeriği panoya kopyalandı.", True)
+        except Exception as e:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.critical(self, "Hata", f"HTML kopyalanamadı: {str(e)}")
+    
+    def _show_custom_context_menu(self, pos):
+        """Metin alanları için Türkçe sağ tık menüsü."""
+        sender = self.sender()
+        if not sender: return
+        
+        menu = sender.createStandardContextMenu()
+        for action in menu.actions():
+            txt = action.text().lower()
+            if "copy" in txt: action.setText("Kopyala")
+            elif "select" in txt and "all" in txt: action.setText("Tümünü Seç")
+            elif "paste" in txt: action.setText("Yapıştır")
+            elif "cut" in txt: action.setText("Kes")
+            elif "clear" in txt: action.setText("Temizle")
+            elif "undo" in txt: action.setText("Geri Al")
+            elif "redo" in txt: action.setText("Yinele")
+            
+        menu.exec(sender.mapToGlobal(pos))
+
     def _inject_webengine_fallback_banner(self, html_text: str) -> str:
         """QtWebEngine yoksa (QTextBrowser fallback) UDF gÃ¶rÃ¼nÃ¼m farkÄ±nÄ± kÄ±saca belirt."""
         if not getattr(self, "_html_fallback_mode", False):
@@ -1000,6 +1113,7 @@ class ViewerPanel(QWidget):
         self.tab_widget.setDocumentMode(True)
         self.tab_widget.tabCloseRequested.connect(self._close_tab)
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
+        
         layout.addWidget(self.tab_widget)
     
     def open_document(self, attachment: EYPAttachment, package: EYPPackage) -> int:
@@ -1025,6 +1139,7 @@ class ViewerPanel(QWidget):
         # Yeni sekme oluştur
         doc_tab = DocumentTab(session, package=package)
         doc_tab.zoom_changed.connect(self.zoom_changed.emit)
+        doc_tab.close_all_requested.connect(self.close_all_tabs)
         
         # Sekme başlığı ve ikon
         tab_title = session.tab_title
@@ -1088,9 +1203,26 @@ class ViewerPanel(QWidget):
             self.package_focus_changed.emit(None)
     
     def close_all_tabs(self):
-        """Tüm sekmeleri kapatır."""
-        while self.tab_widget.count() > 0:
-            self._close_tab(0)
+        """Tüm sekmeleri onay alarak kapatır."""
+        if self.tab_widget.count() == 0:
+            return
+            
+        from PySide6.QtWidgets import QMessageBox
+        msg_box = QMessageBox(self)
+        msg_box.setWindowTitle("Tümünü Kapat")
+        msg_box.setText("Tüm açık sekmeleri kapatmak istediğinize emin misiniz?")
+        msg_box.setIcon(QMessageBox.Icon.Question)
+        
+        # Butonları Türkçeleştirme
+        yes_button = msg_box.addButton("Evet", QMessageBox.ButtonRole.YesRole)
+        no_button = msg_box.addButton("Hayır", QMessageBox.ButtonRole.NoRole)
+        msg_box.setDefaultButton(no_button)
+        
+        msg_box.exec()
+        
+        if msg_box.clickedButton() == yes_button:
+            while self.tab_widget.count() > 0:
+                self._close_tab(0)
     
     def get_current_session(self) -> Optional[DocumentSession]:
         """Aktif sekmenin oturumunu döndürür."""

@@ -2,7 +2,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QTreeWidget, QTreeWidgetItem,
     QHBoxLayout, QFrame, QPushButton
 )
-from PySide6.QtCore import Signal, Qt, QSize
+from PySide6.QtCore import Signal, Qt, QSize, QTimer
 from PySide6.QtGui import QFont, QColor, QIcon, QPixmap
 
 from ..core.models import EYPPackage, EYPAttachment
@@ -29,6 +29,7 @@ class FileTree(QWidget):
     """Paket dosyalarının ağaç (hierarchical) görünümü."""
     
     file_clicked = Signal(object)  # EYPAttachment
+    auto_open_requested = Signal(object) # EYPAttachment
     
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -111,7 +112,11 @@ class FileTree(QWidget):
                 if not package.main_document and sub_pkg and sub_pkg.main_document and not first_useful_document:
                     first_useful_document = sub_pkg.main_document
             
+            
         # Eğer otomatik bir belge açmamız gerekiyorsa sinyal gönder
+        if first_useful_document:
+            QTimer.singleShot(100, lambda: self._auto_select_and_open(first_useful_document))
+            
         # En sona "Paraf-İmza-Mühür" sanal öğesini ekle (EYP, KEP veya EML için)
         if package.package_type in ["eyp", "kep", "eml"]:
             sig_card = EYPAttachment(
@@ -201,6 +206,30 @@ class FileTree(QWidget):
                 return sub_package
         except Exception as e:
             print(f"[FileTree] Alt paket açma hatası: {e}")
+        return None
+
+    def _auto_select_and_open(self, attachment: EYPAttachment):
+        """Belgeyi hem ağaçta seçer hem de açılmasını sağlar."""
+        # 1. Ağaçta bul ve seç
+        found_item = self._find_item_by_attachment(attachment)
+        if found_item:
+            self._on_item_clicked(found_item, 0)
+        else:
+            # Bulunamazsa bile en azından açmaya çalış
+            self.file_clicked.emit(attachment)
+
+    def _find_item_by_attachment(self, attachment: EYPAttachment, parent_item=None) -> QTreeWidgetItem | None:
+        """Verilen eki barındıran tree item'ı recursive olarak arar."""
+        root = parent_item if parent_item else self.tree.invisibleRootItem()
+        for i in range(root.childCount()):
+            item = root.child(i)
+            item_data = item.data(0, Qt.ItemDataRole.UserRole)
+            if item_data and hasattr(item_data, 'path') and item_data.path == attachment.path:
+                return item
+            
+            res = self._find_item_by_attachment(attachment, item)
+            if res:
+                return res
         return None
 
 class FileItemWidget(QFrame):

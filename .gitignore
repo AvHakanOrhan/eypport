@@ -39,6 +39,11 @@ logs/
 scratch_*.py
 test_packet.eyp
 
+# Installer / release artifacts (do not commit)
+*.exe
+*.msi
+*.rar
+
 # Editor directories and files
 .idea/
 .vscode/
