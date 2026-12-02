@@ -36,38 +36,46 @@ class TempManager:
         """Ana geçici dizin."""
         return self._base_dir
     
+    _WINDOWS_RESERVED_NAMES = {
+        "CON", "PRN", "AUX", "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+
     def create_package_dir(self, package_id: str) -> Path:
         """
         Belirli bir paket için izole alt dizin oluşturur.
-        
-        Args:
-            package_id: Paket tanımlayıcı (genellikle dosya adı)
-            
-        Returns:
-            Oluşturulan alt dizin yolu
         """
-        # Güvenli dosya adı oluştur
-        safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in package_id)
+        raw_id = (package_id or "").strip()
+        safe_id = "".join(c if c.isalnum() or c in "-_" else "_" for c in raw_id).strip("_.")
+        if not safe_id or safe_id.upper() in self._WINDOWS_RESERVED_NAMES:
+            safe_id = f"pkg_{safe_id}" if safe_id else "pkg"
+        safe_id = safe_id[:64]
+
         pkg_dir = self._base_dir / safe_id
-        
+
         # Zaten varsa, numaralandır
         counter = 1
         original = pkg_dir
         while pkg_dir.exists():
             pkg_dir = original.parent / f"{original.name}_{counter}"
             counter += 1
-        
+
         pkg_dir.mkdir(parents=True, exist_ok=True)
         self._package_dirs.append(pkg_dir)
         return pkg_dir
-    
+
     def cleanup_package(self, package_dir: Path):
-        """Belirli bir paket dizinini temizler."""
+        """Belirli bir paket dizinini yalnızca _base_dir içindeyse temizler."""
         try:
-            if package_dir.exists():
-                shutil.rmtree(package_dir, ignore_errors=True)
-                if package_dir in self._package_dirs:
-                    self._package_dirs.remove(package_dir)
+            target = Path(package_dir).resolve()
+            base_resolved = self._base_dir.resolve()
+            # Güvenlik: asla _base_dir dışındaki veya kendisi olan bir dizini silme
+            if target == base_resolved or base_resolved not in target.parents:
+                return
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            self._package_dirs = [p for p in self._package_dirs if p.resolve() != target]
         except Exception as e:
             print(f"[TempManager] Paket temizleme hatası: {e}")
     

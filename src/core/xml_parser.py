@@ -38,13 +38,14 @@ class EYPXmlParser:
         
         # 0. İlişkileri Oku (_rels/.rels) - EYP 2.0 Standardı
         rels = self._parse_relationships(extract_path)
-        metadata.rels = rels
+        if rels:
+            metadata.rels.update(rels)
         
         # 0.1 Core Metadata (docProps/core.xml)
         core_rel_type = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties"
         core_path = None
         if core_rel_type in rels:
-            core_path = os.path.join(extract_path, rels[core_rel_type])
+            core_path = self._resolve_safe_path(extract_path, rels[core_rel_type])
         
         if not core_path or not os.path.exists(core_path):
              core_path = self._find_file_case_insensitive(extract_path, [
@@ -67,7 +68,7 @@ class EYPXmlParser:
         ustveri_rel = "http://eyazisma.dpt/iliskiler/ustveri"
         found_ustveri = None
         if ustveri_rel in rels:
-            found_ustveri = os.path.join(extract_path, rels[ustveri_rel])
+            found_ustveri = self._resolve_safe_path(extract_path, rels[ustveri_rel])
             
         if not found_ustveri or not os.path.exists(found_ustveri):
             found_ustveri = self._find_file_case_insensitive(extract_path, [
@@ -82,7 +83,7 @@ class EYPXmlParser:
         nihai_rel = "http://eyazisma.dpt/iliskiler/nihaiustveri"
         found_nihai = None
         if nihai_rel in rels:
-            found_nihai = os.path.join(extract_path, rels[nihai_rel])
+            found_nihai = self._resolve_safe_path(extract_path, rels[nihai_rel])
             
         if not found_nihai or not os.path.exists(found_nihai):
             found_nihai = self._find_file_case_insensitive(extract_path, [
@@ -99,29 +100,29 @@ class EYPXmlParser:
         # Paraflar
         paraf_imz_rel = "http://eyazisma.dpt/iliskiler/parafimzacades"
         if paraf_imz_rel in rels:
-            p_imz_path = os.path.join(extract_path, rels[paraf_imz_rel])
-            if os.path.exists(p_imz_path):
+            p_imz_path = self._resolve_safe_path(extract_path, rels[paraf_imz_rel])
+            if p_imz_path and os.path.exists(p_imz_path):
                 metadata.paraf_certs = self._parse_imz_file(p_imz_path)
         
         # İmzalar
         imza_imz_rel = "http://eyazisma.dpt/iliskiler/imzacades"
         if imza_imz_rel in rels:
-            i_imz_path = os.path.join(extract_path, rels[imza_imz_rel])
-            if os.path.exists(i_imz_path):
+            i_imz_path = self._resolve_safe_path(extract_path, rels[imza_imz_rel])
+            if i_imz_path and os.path.exists(i_imz_path):
                 metadata.signer_certs = self._parse_imz_file(i_imz_path)
         
         # Mühür
         muhur_imz_rel = "http://eyazisma.dpt/iliskiler/muhurcades"
         if muhur_imz_rel in rels:
-            m_imz_path = os.path.join(extract_path, rels[muhur_imz_rel])
-            if os.path.exists(m_imz_path):
+            m_imz_path = self._resolve_safe_path(extract_path, rels[muhur_imz_rel])
+            if m_imz_path and os.path.exists(m_imz_path):
                 metadata.sealer_certs = self._parse_imz_file(m_imz_path)
         
         # 4. İmza Bilgilerini Bul (XML)
         belge_imza_rel = "http://eyazisma.dpt/iliskiler/belgeimza"
         if belge_imza_rel in rels:
-            b_imza_path = os.path.join(extract_path, rels[belge_imza_rel])
-            if os.path.exists(b_imza_path):
+            b_imza_path = self._resolve_safe_path(extract_path, rels[belge_imza_rel])
+            if b_imza_path and os.path.exists(b_imza_path):
                 self._parse_belge_imza(b_imza_path, metadata)
         
         # 5. Paraf Bilgilerini Bul (XML)
@@ -136,7 +137,7 @@ class EYPXmlParser:
         ozet_rel = "http://eyazisma.dpt/iliskiler/nihaiozet"
         ozet_path = None
         if ozet_rel in rels:
-            ozet_path = os.path.join(extract_path, rels[ozet_rel])
+            ozet_path = self._resolve_safe_path(extract_path, rels[ozet_rel])
             
         if not ozet_path or not os.path.exists(ozet_path):
             ozet_path = self._find_file_case_insensitive(extract_path, [
@@ -148,48 +149,83 @@ class EYPXmlParser:
             
         return metadata
 
-    def _parse_relationships(self, extract_path: str, rels_file: str = None) -> dict:
-        """_rels/.rels ve alt ilişkileri parse ederek dosya yollarını eşleştirir."""
+    @staticmethod
+    def _resolve_safe_path(extract_path: str, target_rel: str) -> Optional[str]:
+        """Hedef yolun extract_path sınırları içinde kaldığını doğrular (Path Traversal / UNC koruması)."""
+        if not target_rel:
+            return None
+        cleaned = target_rel.strip()
+        if not cleaned or cleaned.startswith("\\\\") or cleaned.startswith("//"):
+            return None
+        first_seg = cleaned.split("/")[0].split("\\")[0]
+        if ":" in first_seg:
+            return None
+        rel_norm = cleaned.lstrip("/").replace("/", os.sep).replace("\\", os.sep)
+        base_real = os.path.realpath(extract_path)
+        candidate = os.path.realpath(os.path.join(base_real, rel_norm))
+        if candidate == base_real or candidate.startswith(base_real + os.sep):
+            return candidate
+        return None
+
+    def _parse_relationships(self, extract_path: str, rels_file: str = None, visited: Optional[set[str]] = None) -> dict:
+        """_rels/.rels ve alt ilişkileri döngü ve yol geçişi korumasıyla parse eder."""
         rels = {}
         is_root_rel = False
         if rels_file is None:
             rels_file = os.path.join(extract_path, "_rels", ".rels")
             is_root_rel = True
-        
+
+        if visited is None:
+            visited = set()
+
         if not os.path.exists(rels_file):
             return rels
-            
+
+        rels_real = os.path.realpath(rels_file)
+        extract_real = os.path.realpath(extract_path)
+        if not rels_real.startswith(extract_real + os.sep):
+            return rels
+        if rels_real in visited:
+            return rels
+        visited.add(rels_real)
+
         try:
             if is_root_rel:
-                base_dir = extract_path
+                base_dir = extract_real
             else:
-                base_dir = os.path.dirname(os.path.dirname(rels_file))
-                
-            tree = ET.parse(rels_file)
+                base_dir = os.path.dirname(os.path.dirname(rels_real))
+
+            tree = ET.parse(rels_real)
             root = tree.getroot()
             for rel in root.findall(".//{*}Relationship"):
                 r_type = rel.get("Type")
                 target = rel.get("Target")
-                if r_type and target:
-                    if target.startswith("/"):
-                        target_path = target[1:]
-                    else:
-                        target_path = os.path.join(os.path.relpath(base_dir, extract_path), target)
-                    
-                    target_path = os.path.normpath(target_path).replace("/", os.sep)
-                    if target_path.startswith("." + os.sep):
-                        target_path = target_path[2:]
-                    
-                    rels[r_type] = target_path
-                    
-                    full_xml_path = os.path.join(extract_path, target_path)
-                    if target_path.lower().endswith(".xml") and os.path.exists(full_xml_path):
-                        xml_dir = os.path.dirname(full_xml_path)
-                        xml_name = os.path.basename(full_xml_path)
-                        sub_rels_path = os.path.join(xml_dir, "_rels", f"{xml_name}.rels")
-                        if os.path.exists(sub_rels_path):
-                            sub_rels = self._parse_relationships(extract_path, sub_rels_path)
-                            rels.update(sub_rels)
+                target_mode = (rel.get("TargetMode") or "").strip().lower()
+                if not r_type or not target or target_mode == "external":
+                    continue
+                target_clean = target.strip()
+                if target_clean.startswith(("http://", "https://", "file:", "\\\\", "//")):
+                    continue
+
+                if target_clean.startswith("/"):
+                    candidate = os.path.join(extract_real, target_clean.lstrip("/").replace("/", os.sep))
+                else:
+                    candidate = os.path.join(base_dir, target_clean.replace("/", os.sep))
+
+                full_target = os.path.realpath(candidate)
+                if not full_target.startswith(extract_real + os.sep):
+                    continue
+
+                rel_target = os.path.relpath(full_target, extract_real)
+                rels[r_type] = rel_target
+
+                if rel_target.lower().endswith(".xml") and os.path.isfile(full_target):
+                    xml_dir = os.path.dirname(full_target)
+                    xml_name = os.path.basename(full_target)
+                    sub_rels_path = os.path.join(xml_dir, "_rels", f"{xml_name}.rels")
+                    if os.path.exists(sub_rels_path):
+                        sub_rels = self._parse_relationships(extract_real, sub_rels_path, visited)
+                        rels.update(sub_rels)
         except Exception:
             pass
         return rels
@@ -294,7 +330,11 @@ class EYPXmlParser:
             metadata.date = self._find_text(root, "Tarih") or metadata.date
             metadata.subject = self._find_text(root, "Konu") or metadata.subject or ""
             metadata.urgency = self._find_text(root, "Ivedilik") or metadata.urgency or "Normal"
-            metadata.security_category = self._find_text(root, "GuvenlikKodu") or self._find_text(root, "GüvenlikKodu") or "YOK"
+            sec_val = self._find_text(root, "GuvenlikKodu") or self._find_text(root, "GüvenlikKodu")
+            if sec_val:
+                metadata.security_category = sec_val
+            elif not metadata.security_category:
+                metadata.security_category = "YOK"
             
             # 2. Gönderen / Olusturan Kurum
             olusturan = root.find(".//{*}Olusturan")
@@ -309,7 +349,11 @@ class EYPXmlParser:
                     metadata.sealer_name = sender
                 
                 metadata.kep_address = self._find_text(olusturan, "KepAdresi") or metadata.kep_address
-                metadata.sender_detsis = self._find_text(olusturan, "KKK") or self._find_text(olusturan, "KurumKurulus/KKK") or ""
+                metadata.sender_detsis = (
+                    self._find_text(olusturan, "KKK")
+                    or self._find_text(olusturan, "KurumKurulus/KKK")
+                    or metadata.sender_detsis
+                )
 
             # 3. Alıcı (DagitimListesi)
             receivers = []
@@ -339,8 +383,8 @@ class EYPXmlParser:
                 # İlk alıcının ek bilgilerini (varsa) sakla
                 first_node = root.find(".//{*}Dagitim")
                 if first_node is not None:
-                    metadata.receiver_tckn = self._find_text(first_node, "TCKN") or ""
-                    metadata.receiver_address = self._find_text(first_node, "Adres") or ""
+                    metadata.receiver_tckn = self._find_text(first_node, "TCKN") or metadata.receiver_tckn
+                    metadata.receiver_address = self._find_text(first_node, "Adres") or metadata.receiver_address
 
             # 4. İlgiler
             interests = []
@@ -362,7 +406,11 @@ class EYPXmlParser:
             # 5. SDP ve Doğrulama
             metadata.sdp_code = self._find_text(root, "AnaSdp/Kod") or self._find_text(root, "Kod") or metadata.sdp_code
             metadata.sdp_name = self._find_text(root, "AnaSdp/Ad") or self._find_text(root, "AnaSdp/Adi") or metadata.sdp_name
-            metadata.verification_url = self._find_text(root, "DogrulamaAdresi") or self._find_text(root, "DoğrulamaAdresi") or ""
+            metadata.verification_url = (
+                self._find_text(root, "DogrulamaAdresi")
+                or self._find_text(root, "DoğrulamaAdresi")
+                or metadata.verification_url
+            )
             
             # Hazırlayan / İlgili / Olusturan Kişi / İrtibat
             for tag in ["Ilgili", "Olusturan", "Hazirlayan", "İlgili", "Oluşturan", "Irtibat", "İrtibat", "Kisi", "Kişi"]:
@@ -423,17 +471,20 @@ class EYPXmlParser:
             sayi = self._find_text(root, "BelgeNo") or self._find_text(root, "Sayi") or self._find_text(root, "Sayı")
             if sayi: metadata.document_no = sayi
             
-            # Tüm Imza düğümlerini ara (EYP 2.0 hiyerarşisi: BelgeImzalar/Imza)
-            imza_nodes = root.findall(".//{*}Imza")
-            if not imza_nodes:
-                imza_nodes = [root] # Fallback
-                
+            # Tüm Imza düğümlerini ara (EYP 2.0 hiyerarşisi: BelgeImzalar/Imza veya Imzalayan)
+            imza_nodes = (
+                root.findall(".//{*}Imza")
+                or root.findall(".//{*}Imzalayan")
+                or root.findall(".//{*}BelgeImza")
+            )
+
             for imza_node in imza_nodes:
                 ad = (
                     self._find_text(imza_node, "IlkAdi") or 
                     self._find_text(imza_node, "İlkAdı") or 
                     self._find_text(imza_node, "Kisi/IlkAdi") or 
                     self._find_text(imza_node, "Imzalayan/IlkAdi") or
+                    self._find_text(imza_node, "Imzalayan/Kisi/IlkAdi") or
                     self._find_text(imza_node, "Ad") or
                     self._find_text(imza_node, "Adı")
                 )
@@ -442,13 +493,15 @@ class EYPXmlParser:
                     self._find_text(imza_node, "Soyadı") or 
                     self._find_text(imza_node, "Kisi/Soyadi") or 
                     self._find_text(imza_node, "Imzalayan/Soyadi") or
+                    self._find_text(imza_node, "Imzalayan/Kisi/Soyadi") or
                     self._find_text(imza_node, "Soyad")
                 )
                 ikinci_ad = (
                     self._find_text(imza_node, "IkinciAdi") or 
                     self._find_text(imza_node, "İkinciAdı") or 
                     self._find_text(imza_node, "Kisi/IkinciAdi") or 
-                    self._find_text(imza_node, "Imzalayan/IkinciAdi") or ""
+                    self._find_text(imza_node, "Imzalayan/IkinciAdi") or
+                    self._find_text(imza_node, "Imzalayan/Kisi/IkinciAdi") or ""
                 )
                 if ad:
                     full_name = ad
@@ -462,7 +515,6 @@ class EYPXmlParser:
                             self._find_text(imza_node, "Unvan") or 
                             self._find_text(imza_node, "Kisi/Unvan") or
                             self._find_text(imza_node, "Makam") or 
-                            self._find_text(imza_node, "Unvan") or 
                             self._find_text(imza_node, "Gorev") or 
                             self._find_text(imza_node, "Görevi") or ""
                         )
@@ -519,28 +571,47 @@ class EYPXmlParser:
             pass
 
     def _find_text(self, root: ET.Element, tag_path: str) -> Optional[str]:
-        """XML ağacında metin arar — Namespace ve hiyerarşi bağımsız."""
-        if root is None: return None
-        segments = tag_path.split('/')
-        
-        def _search_recursive(curr_elem: ET.Element, seg_idx: int) -> Optional[str]:
-            if seg_idx >= len(segments):
-                return curr_elem.text
-            target = segments[seg_idx]
-            for child in curr_elem:
-                local_name = child.tag.split('}')[-1] if '}' in child.tag else child.tag
-                if local_name == target:
-                    res = _search_recursive(child, seg_idx + 1)
-                    if res is not None: return res
+        """XML ağacında metin arar — Namespace bağımsız, çok parçalı yollarda hiyerarşiyi korur."""
+        if root is None or not tag_path:
+            return None
+        segments = [s for s in tag_path.split('/') if s]
+        if not segments:
             return None
 
+        def _local(tag: str) -> str:
+            return tag.split('}')[-1] if '}' in tag else tag
+
+        def _search_recursive(curr_elem: ET.Element, seg_idx: int) -> Optional[str]:
+            if seg_idx >= len(segments):
+                return curr_elem.text.strip() if curr_elem.text and curr_elem.text.strip() else None
+            target = segments[seg_idx]
+            for child in curr_elem:
+                if _local(child.tag) == target:
+                    res = _search_recursive(child, seg_idx + 1)
+                    if res is not None:
+                        return res
+            return None
+
+        # 1. Doğrudan root altından eşleştir
         res = _search_recursive(root, 0)
-        if res and res.strip(): return res.strip()
-        
-        target_tag = segments[-1]
+        if res:
+            return res
+
+        # 2. Çok parçalı yol (örn. "AnaSdp/Kod"): ağaçta herhangi bir <AnaSdp> altında <Kod> ara,
+        # ama ilgisiz başka bir daldaki <Kod> etiketine asla düşme.
+        if len(segments) > 1:
+            first_seg = segments[0]
+            for elem in root.iter():
+                if _local(elem.tag) == first_seg:
+                    res = _search_recursive(elem, 1)
+                    if res:
+                        return res
+            return None
+
+        # 3. Tek parçalı etiket adı: tüm alt düğümlerde ara
+        target_tag = segments[0]
         for elem in root.iter():
-            local_name = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
-            if local_name == target_tag and elem.text and elem.text.strip():
+            if _local(elem.tag) == target_tag and elem.text and elem.text.strip():
                 return elem.text.strip()
         return None
 
@@ -594,9 +665,11 @@ class EYPXmlParser:
         try:
             # CMS ContentInfo olarak parse et
             content_info = cms.ContentInfo.load(data)
+            if content_info['content_type'].native != 'signed_data':
+                return certs_info
             signed_data = content_info['content']
             
-            # Tüm sertifikaları bir haritaya koy (Serial -> Cert, SKI -> Cert)
+            # Tüm sertifikaları (issuer DER, serial_int) ve SKI anahtarlarıyla eşle
             cert_map = {}
             ski_map = {}
             if 'certificates' in signed_data and signed_data['certificates']:
@@ -605,15 +678,15 @@ class EYPXmlParser:
                         continue
                     c = cert_choice.chosen
                     serial_int = int(c.serial_number)
-                    serial = hex(serial_int).upper().replace("0X", "")
-                    cert_map[serial] = c
+                    issuer_der = c.issuer.dump()
+                    cert_map[(issuer_der, serial_int)] = c
                     try:
                         if c.key_identifier:
                             ski_map[c.key_identifier] = c
                     except Exception:
                         pass
             
-            # Sadece gerçek imzalayanları (SignerInfo) işle
+            # Sadece gerçek imzalayanları (SignerInfo) kesin eşleşmeyle işle
             if 'signer_infos' in signed_data and signed_data['signer_infos']:
                 for signer_info in signed_data['signer_infos']:
                     sid = signer_info['sid']
@@ -622,16 +695,12 @@ class EYPXmlParser:
                     if sid.name == 'issuer_and_serial_number':
                         raw_serial = sid.chosen['serial_number']
                         serial_val = int(raw_serial.native if hasattr(raw_serial, 'native') else raw_serial)
-                        target_serial = hex(serial_val).upper().replace("0X", "")
-                        target_cert = cert_map.get(target_serial)
+                        issuer_der = sid.chosen['issuer'].dump()
+                        target_cert = cert_map.get((issuer_der, serial_val))
                     elif sid.name == 'subject_key_identifier':
                         raw_ski = sid.chosen
                         ski_val = raw_ski.native if hasattr(raw_ski, 'native') else bytes(raw_ski)
                         target_cert = ski_map.get(ski_val)
-                    
-                    if not target_cert and cert_map:
-                        if len(cert_map) == 1:
-                            target_cert = list(cert_map.values())[0]
                     
                     if target_cert:
                         cert = target_cert
@@ -653,16 +722,19 @@ class EYPXmlParser:
                                     # Türk sertifikalarında genelde TCKN buradadır (NV-XXXXXX veya doğrudan numara)
                                     details["tckn"] = val
                         
-                        # İmza Zamanını Çek (SigningTime attribute varsa)
+                        # İmza Zamanını Çek (SigningTime attribute varsa — yerel saat dilimine çevir)
                         signing_time = ""
                         try:
                             if 'signed_attrs' in signer_info:
                                 for attr in signer_info['signed_attrs']:
                                     if attr['type'].native == 'signing_time':
                                         dt = attr['values'][0].native
+                                        if getattr(dt, "tzinfo", None) is not None:
+                                            dt = dt.astimezone()
                                         signing_time = dt.strftime("%d.%m.%Y %H:%M:%S")
                                         break
-                        except Exception: pass
+                        except Exception:
+                            pass
 
                         # Issuer CN ayıkla
                         issuer_cn = ""

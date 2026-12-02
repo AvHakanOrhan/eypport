@@ -10,7 +10,7 @@ TIF PORT tasarım standardı:
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QSlider, QToolButton
 )
-from PySide6.QtCore import Signal, Qt, QSize
+from PySide6.QtCore import Signal, Qt, QSize, QTimer
 from PySide6.QtGui import QFont
 
 from ..utils.lucide_icons import get_icon, get_pixmap
@@ -35,6 +35,11 @@ class StatusBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(self.STATUS_HEIGHT)
         self._status_state: str = "neutral"  # "verified", "error", "neutral"
+        self._persistent_text: str = "Hazır"
+        self._persistent_valid: bool | None = None
+        self._temp_timer = QTimer(self)
+        self._temp_timer.setSingleShot(True)
+        self._temp_timer.timeout.connect(self._restore_persistent_status)
         self._current_page: int = 0
         self._total_pages: int = 0
         self._zoom_enabled: bool = True
@@ -98,7 +103,7 @@ class StatusBar(QWidget):
 
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setObjectName("zoomSlider")
-        self.zoom_slider.setRange(10, 300)
+        self.zoom_slider.setRange(10, 500)
         self.zoom_slider.setValue(100)
         self.zoom_slider.setFixedWidth(104)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
@@ -146,6 +151,22 @@ class StatusBar(QWidget):
         Sol durum bilgisini günceller.
         is_valid=True yalnızca gerçek doğrulama (SHA-512 bütünlük) başarılıysa verilmelidir.
         """
+        self._temp_timer.stop()
+        self._persistent_text = text or "Hazır"
+        self._persistent_valid = is_valid
+        self._render_status(self._persistent_text, self._persistent_valid)
+
+    def show_temp_message(self, text: str, duration_ms: int = 3500):
+        """Kalıcı paket bütünlük durumunu bozmadan geçici bilgi mesajı gösterir."""
+        self._temp_timer.stop()
+        self._render_status(text, None)
+        if duration_ms > 0:
+            self._temp_timer.start(duration_ms)
+
+    def _restore_persistent_status(self):
+        self._render_status(self._persistent_text, self._persistent_valid)
+
+    def _render_status(self, text: str, is_valid: bool = None):
         c = ThemeManager.instance().colors
         self.status_text.setText(text or "Hazır")
 
@@ -191,18 +212,24 @@ class StatusBar(QWidget):
         self.btn_fit_screen.setEnabled(enabled)
         self._refresh_zoom_icons()
 
+    def set_zoom_controls_visible(self, visible: bool):
+        """Ana ekranda yakınlaştırma kontrollerini gizler, belge açıldığında gösterir."""
+        for w in (self.btn_zoom_out, self.zoom_slider, self.btn_zoom_in, self.zoom_label, self.btn_fit_screen):
+            w.setVisible(visible)
+
     def set_package_info(self, version: str = "EYP 2.0", size: str = ""):
         pass
 
     def set_zoom(self, percent: int):
+        clamped = max(10, min(500, int(percent)))
         self.zoom_slider.blockSignals(True)
-        self.zoom_slider.setValue(max(10, min(300, int(percent))))
+        self.zoom_slider.setValue(clamped)
         self.zoom_slider.blockSignals(False)
-        self.zoom_label.setText(f"%{int(percent)}")
+        self.zoom_label.setText(f"%{clamped}")
 
     def _adjust_zoom(self, delta: int):
         new_val = self.zoom_slider.value() + delta
-        self.zoom_slider.setValue(max(10, min(300, new_val)))
+        self.zoom_slider.setValue(max(10, min(500, new_val)))
 
     def _on_zoom_changed(self, value: int):
         self.zoom_label.setText(f"%{value}")
@@ -232,6 +259,6 @@ class StatusBar(QWidget):
         """Tema değiştiğinde durum çubuğu ikon ve renklerini günceller."""
         self._refresh_nav_icons()
         self._refresh_zoom_icons()
-        # Durum metni / ikon rengini aktif temayla eşle
+        # Durum metni / ikon rengini aktif temayla eşle (kalıcı durumu bozmadan)
         is_val = True if self._status_state == "verified" else (False if self._status_state == "error" else None)
-        self.set_signature_status(self.status_text.text(), is_val)
+        self._render_status(self.status_text.text(), is_val)

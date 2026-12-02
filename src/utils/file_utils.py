@@ -15,19 +15,22 @@ from .paths import logs_dir
 
 
 def setup_logging(app_name: str = "EypPort") -> logging.Logger:
-    """Uygulama loglama altyapısını kurar."""
+    """Uygulama loglama altyapısını kurar (handler sızıntısı olmadan)."""
     logger = logging.getLogger(app_name)
     logger.setLevel(logging.DEBUG)
-    
+
+    if logger.handlers:
+        return logger
+
     # Dosya handler
     log_file = logs_dir() / f"{app_name.lower()}_{datetime.now():%Y%m%d}.log"
     file_handler = logging.FileHandler(log_file, encoding='utf-8')
     file_handler.setLevel(logging.DEBUG)
-    
+
     # Konsol handler
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
-    
+
     # Format
     fmt = logging.Formatter(
         '[%(asctime)s] %(levelname)-8s %(name)s: %(message)s',
@@ -35,11 +38,10 @@ def setup_logging(app_name: str = "EypPort") -> logging.Logger:
     )
     file_handler.setFormatter(fmt)
     console_handler.setFormatter(fmt)
-    
-    if not logger.handlers:
-        logger.addHandler(file_handler)
-        logger.addHandler(console_handler)
-    
+
+    logger.addHandler(file_handler)
+    logger.addHandler(console_handler)
+
     return logger
 
 
@@ -83,7 +85,8 @@ def get_mime_category(file_path: str) -> str:
         '.p7s': 'signature',
         '.p7m': 'signature',
         '.txt': 'text',
-        '.html': 'html', '.htm': 'html', '.eml': 'html',
+        '.html': 'html', '.htm': 'html',
+        '.eml': 'eml',
     }
     return categories.get(ext, 'generic')
 
@@ -120,19 +123,32 @@ def is_udf_like_zip(file_path: str) -> bool:
     return has_root_content and (has_udf_marker or len(names) == 1)
 
 
+_WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
 def safe_filename(name: str) -> str:
-    """Dosya adını güvenli karakterlere dönüştürür."""
+    """Dosya adını güvenli karakterlere dönüştürür (kontrol karakteri ve Windows ayrılmış ad korumalı)."""
+    if not name:
+        return ""
     invalid_chars = '<>:"/\\|?*'
-    for ch in invalid_chars:
-        name = name.replace(ch, '_')
-    return name.strip()
+    cleaned = "".join("_" if (ch in invalid_chars or ord(ch) < 32) else ch for ch in str(name))
+    cleaned = cleaned.strip().rstrip(". ")
+    if not cleaned:
+        return ""
+    stem, ext = os.path.splitext(cleaned)
+    if stem.upper() in _WINDOWS_RESERVED:
+        cleaned = f"_{stem}{ext}"
+    return cleaned
 
 
 def format_eyp_date(date_str: str) -> str:
     """
-    EYP veya EML tarih formatını kullanıcı dostu formata çevirir.
-    Örnek: 2026-04-10T09:27:29... -> 10.04.2026 09.27
-    Örnek: Mon, 12 May 2025... -> 12.05.2025 22.59
+    EYP veya EML tarih formatını yerel saat dilimine çevirerek kullanıcı dostu formata çevirir.
+    Örnek: 2026-04-10T09:27:29Z -> 10.04.2026 12.27 (UTC+3)
     """
     if not date_str or date_str == "—":
         return "—"
@@ -140,7 +156,7 @@ def format_eyp_date(date_str: str) -> str:
     dt = None
     try:
         # 1. ISO-8601 (EYP Standart) dene
-        clean_date = date_str.replace('Z', '+00:00')
+        clean_date = date_str.strip().replace('Z', '+00:00')
         dt = datetime.fromisoformat(clean_date)
     except Exception:
         try:
@@ -150,6 +166,8 @@ def format_eyp_date(date_str: str) -> str:
             pass
 
     if dt:
+        if dt.tzinfo is not None:
+            dt = dt.astimezone()
         return dt.strftime("%d.%m.%Y %H.%M")
     
     # 3. Fallback: Manuel parçalama dene (2026-04-10T09:27...)

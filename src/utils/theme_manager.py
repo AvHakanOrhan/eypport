@@ -123,10 +123,13 @@ class ThemeManager(QObject):
             background-color: {c['BG_WORKSPACE']};
         }}
 
-        * {{
+        QWidget {{
             font-family: "Segoe UI", "Inter", sans-serif;
-            font-size: 12px;
             color: {c['TEXT_MAIN']};
+        }}
+
+        QLabel, QPushButton, QToolButton, QCheckBox, QRadioButton, QTabBar, QComboBox, QLineEdit {{
+            font-size: 12px;
         }}
 
         QToolTip {{
@@ -368,34 +371,233 @@ class ThemeManager(QObject):
             background-color: {c['BORDER']};
         }}
 
-        /* ── Karşılama Ekranı (Mevcut yapı korunur) ── */
-        #welcomePanel {{
+        /* ── Karşılama Ekranı (Purus / TIF Port Standardı) ── */
+        #welcomePanel,
+        #welcomeScroll,
+        #welcomeScroll > QWidget > QWidget,
+        #welcomeScrollBody {{
             background-color: {c['BG_MAIN']};
-        }}
-
-        #welcomeTitle {{
-            font-size: 58px;
-            font-weight: 800;
-            color: {c['TEXT_MAIN']};
-        }}
-
-        #welcomeSubtitle {{
-            font-size: 14px;
-            color: {c['TEXT_MUTED']};
-            line-height: 1.5;
-        }}
-
-        #browseButton {{
-            background-color: {c['ACCENT']};
-            color: #FFFFFF;
-            font-size: 14px;
-            font-weight: bold;
-            border-radius: 10px;
             border: none;
         }}
 
-        #browseButton:hover {{
-            background-color: {c['ACCENT_HOVER']};
+        #welcomeContainer {{
+            background: transparent;
+        }}
+
+        #welcomeBrandTitle {{
+            font-size: 28px;
+            font-weight: 800;
+            color: {c['NAVY']};
+            letter-spacing: -0.4px;
+            background: transparent;
+        }}
+
+        #welcomeBrandSub {{
+            font-size: 13px;
+            font-weight: 500;
+            color: {c['TEXT_MUTED']};
+            background: transparent;
+        }}
+
+        #heroCardPrimary {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #14223B, stop:1 #244C88);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 14px;
+        }}
+
+        #heroCardPrimary:hover {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #192B4B, stop:1 #2B599E);
+            border: 1px solid rgba(147, 197, 253, 0.35);
+        }}
+
+        #heroCardSecondary {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #0F3B4A, stop:1 #0D7A7A);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 14px;
+        }}
+
+        #heroCardSecondary:hover {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #13485A, stop:1 #0F8F8F);
+            border: 1px solid rgba(94, 234, 212, 0.35);
+        }}
+
+        #heroIconBadge {{
+            background-color: rgba(255, 255, 255, 0.14);
+            border-radius: 11px;
+        }}
+
+        #heroTitle {{
+            color: #FFFFFF;
+            font-size: 15px;
+            font-weight: 700;
+            background: transparent;
+        }}
+
+        #heroShortcut {{
+            color: rgba(255, 255, 255, 0.90);
+            background-color: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 5px;
+            padding: 1px 6px;
+            font-size: 10px;
+            font-weight: 600;
+        }}
+
+        #heroDesc {{
+            color: rgba(241, 245, 249, 0.84);
+            font-size: 11.5px;
+            background: transparent;
+        }}
+
+        #heroArrowBadge {{
+            background-color: rgba(255, 255, 255, 0.14);
+            border-radius: 15px;
+        }}
+
+        #dropZoneCard {{
+            background-color: {c['BG_CARD']};
+            border: 1.5px dashed {c['BORDER_STRONG']};
+            border-radius: 12px;
+        }}
+
+        #dropZoneCard:hover {{
+            border-color: {c['ACCENT']};
+            background-color: {c['ACCENT_LIGHT']};
+        }}
+
+        #dropZoneCard[dragOver="true"] {{
+            border: 2px dashed {c['ACCENT']};
+            background-color: {c['ACCENT_LIGHT']};
+        }}
+
+        #dropZoneTitle {{
+            color: {c['TEXT_MAIN']};
+            font-size: 13px;
+            font-weight: 700;
+            background: transparent;
+        }}
+
+        #dropZoneHint {{
+            color: {c['TEXT_MUTED']};
+            font-size: 11.5px;
+            background: transparent;
+        }}
+
+        #formatChip {{
+            color: {c['ACCENT']};
+            background-color: {c['ACCENT_LIGHT']};
+            border: 1px solid {c['BORDER']};
+            border-radius: 6px;
+            padding: 3px 9px;
+            font-size: 11px;
+            font-weight: 600;
+        }}
+
+        #recentCard {{
+            background-color: {c['BG_CARD']};
+            border: 1px solid {c['BORDER']};
+            border-radius: 12px;
+        }}
+
+        #recentHeaderTitle {{
+            color: {c['NAVY']};
+            font-size: 13px;
+            font-weight: 700;
+            background: transparent;
+        }}
+
+        #recentCountBadge {{
+            color: {c['TEXT_MUTED']};
+            background-color: {c['BG_HOVER']};
+            border-radius: 9px;
+            padding: 1px 7px;
+            font-size: 10.5px;
+            font-weight: 700;
+        }}
+
+        QPushButton#recentActionLink {{
+            color: {c['ACCENT']};
+            background: transparent;
+            border: none;
+            font-size: 11.5px;
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 5px;
+        }}
+
+        QPushButton#recentActionLink:hover {{
+            background-color: {c['ACCENT_LIGHT']};
+        }}
+
+        #recentDivider {{
+            background-color: {c['BORDER']};
+        }}
+
+        #recentFileRow {{
+            background-color: transparent;
+            border: 1px solid transparent;
+            border-radius: 8px;
+        }}
+
+        #recentFileRow:hover {{
+            background-color: {c['BG_HOVER']};
+            border-color: {c['BORDER']};
+        }}
+
+        #recentFileName {{
+            color: {c['TEXT_MAIN']};
+            font-size: 12.5px;
+            font-weight: 600;
+            background: transparent;
+        }}
+
+        #recentFilePath {{
+            color: {c['TEXT_MUTED']};
+            font-size: 11px;
+            background: transparent;
+        }}
+
+        #recentExtBadge {{
+            color: {c['ACCENT']};
+            background-color: {c['ACCENT_LIGHT']};
+            border-radius: 5px;
+            padding: 2px 7px;
+            font-size: 10px;
+            font-weight: 700;
+            min-width: 32px;
+        }}
+
+        #recentExtBadge[extType="udf"] {{
+            color: #0D9488;
+            background-color: rgba(13, 148, 136, 0.12);
+        }}
+
+        QToolButton#recentRemoveBtn {{
+            background: transparent;
+            border: none;
+            border-radius: 5px;
+        }}
+
+        QToolButton#recentRemoveBtn:hover {{
+            background-color: {c['BORDER']};
+        }}
+
+        #recentEmptyLabel {{
+            color: {c['TEXT_MUTED']};
+            font-size: 11.5px;
+            padding: 8px 4px;
+            background: transparent;
+        }}
+
+        #welcomeTrustLabel {{
+            color: {c['TEXT_MUTED']};
+            font-size: 11px;
+            font-weight: 500;
+            background: transparent;
         }}
 
         /* ── Belge Görüntüleme Alanı & Sağ İşlem Çubuğu ── */
@@ -413,7 +615,14 @@ class ThemeManager(QObject):
             border: none;
         }}
 
-        #xmlViewer, #htmlViewer {{
+        QPlainTextEdit#xmlViewer {{
+            background-color: {c['BG_CARD']};
+            color: {c['TEXT_MAIN']};
+            font-family: "Consolas", "Courier New", monospace;
+            border: none;
+        }}
+
+        #htmlViewer {{
             background-color: {c['BG_CARD']};
             color: {c['TEXT_MAIN']};
             border: none;

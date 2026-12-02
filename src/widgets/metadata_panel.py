@@ -575,8 +575,7 @@ class MetadataPanel(QWidget):
         if self.copy_sayi_btn:
             self.copy_sayi_btn.setIcon(get_icon("copy", c["TEXT_MUTED"], 13))
         self._apply_urgency_color()
-        if self.file_tree._current_package:
-            self.file_tree.update_files(self.file_tree._current_package)
+        self.file_tree.refresh_theme()
 
     def _show_receivers_dialog(self):
         if self._current_receivers:
@@ -586,11 +585,21 @@ class MetadataPanel(QWidget):
     def _copy_belge_id(self):
         text = self.belge_id_value.text()
         if text and text != "—":
-            QApplication.clipboard().setText(text)
-            self.copy_id_btn.setToolTip("Kopyalandı!")
+            clipboard = QApplication.clipboard()
+            if clipboard:
+                clipboard.setText(text)
+                self.copy_id_btn.setToolTip("Kopyalandı!")
+                from .toast_notification import show_success_toast
+                show_success_toast(self, "İleti ID panoya kopyalandı.")
+                QTimer.singleShot(1500, self, lambda: self.copy_id_btn.setToolTip("İleti ID'yi Kopyala"))
 
     def _copy_sayi(self):
         text = self.sayi_value.text()
         if text and text != "—":
-            QApplication.clipboard().setText(text)
-            self.copy_sayi_btn.setToolTip("Kopyalandı!")
+            clipboard = QApplication.clipboard()
+            if clipboard:
+                clipboard.setText(text)
+                self.copy_sayi_btn.setToolTip("Kopyalandı!")
+                from .toast_notification import show_success_toast
+                show_success_toast(self, "Sayı bilgisi panoya kopyalandı.")
+                QTimer.singleShot(1500, self, lambda: self.copy_sayi_btn.setToolTip("Sayı Bilgisini Kopyala"))

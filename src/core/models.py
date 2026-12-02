@@ -103,7 +103,7 @@ class EYPPackage:
     main_document: Optional[EYPAttachment] = None    # Üst yazı (Ana Evrak)
     attachments: list[EYPAttachment] = field(default_factory=list)  # Ekler
     all_files: list[EYPAttachment] = field(default_factory=list)    # Tüm dosyalar
-    is_valid: bool = False                   # Paket bütünlüğü (SHA-512)
+    is_valid: Optional[bool] = None          # Paket bütünlüğü (True=doğrulandı, False=hata, None=özet yok)
     signature_status: str = "Kontrol Edilmedi"
     version: str = "EYP 2.0"
     total_size_bytes: int = 0

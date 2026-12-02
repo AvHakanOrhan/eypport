@@ -36,7 +36,7 @@ def user_data_dir() -> Path:
     Frozen: %LOCALAPPDATA%/EypPort/
     """
     if is_frozen():
-        base = Path(os.environ.get('LOCALAPPDATA', os.path.expanduser('~')))
+        base = Path(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'))
         data_dir = base / 'EypPort'
     else:
         data_dir = bundle_root()
@@ -65,7 +65,7 @@ def resources_dir() -> Path:
 
 
 def assets_dir() -> Path:
-    """Uygulama gÃ¶rselleri dizini (assets/)."""
+    """Uygulama görselleri dizini (assets/)."""
     return bundle_root() / 'assets'
 
 

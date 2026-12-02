@@ -13,16 +13,18 @@ from typing import Optional
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout,
-    QSplitter, QFileDialog, QMessageBox, QApplication, QStackedWidget
+    QSplitter, QFileDialog, QApplication, QStackedWidget
 )
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QIcon
+from PySide6.QtCore import Qt, QTimer, QPoint
+from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QKeySequence, QShortcut, QIcon, QGuiApplication
 
 from .widgets.toolbar import Toolbar
 from .widgets.metadata_panel import MetadataPanel
-from .widgets.viewer_panel import ViewerPanel
+from .widgets.viewer_panel import ViewerPanel, get_off_the_record_profile
 from .widgets.welcome_panel import WelcomePanel
 from .widgets.status_bar import StatusBar
+from .widgets.app_dialog import AppDialog
+from .widgets.toast_notification import ToastManager
 from .core.eyp_handler import EYPHandler
 from .core.pdf_exporter import PDFExporter
 from .core.printer import Printer
@@ -68,6 +70,9 @@ class EypPortApp(QMainWindow):
         # Aktif paket ve sol panel genişliği
         self._current_package: Optional[EYPPackage] = None
         self._last_sidebar_width: int = MetadataPanel.DEFAULT_WIDTH
+        self._user_collapsed_sidebar: bool = False
+        self._print_in_progress: bool = False
+        self._current_qprinter = None
         
         # UI kurulumu
         self._setup_window()
@@ -88,44 +93,44 @@ class EypPortApp(QMainWindow):
         # Ayarları al
         s = self._settings.settings
         
-        # Ekran bilgilerini al (Kullanılabilir alan: Taskbarsız)
-        screen = QApplication.primaryScreen()
-        screen_geo = screen.availableGeometry() if screen else None
-        
+        # Ekran bilgilerini al (Çoklu monitörde negatif koordinatlar dahil)
+        screens = QGuiApplication.screens()
+        primary_screen = QApplication.primaryScreen() or (screens[0] if screens else None)
+        primary_geo = primary_screen.availableGeometry() if primary_screen else None
+
         if s.window_maximized:
             self.showMaximized()
         else:
-            # Önce varsayılan veya kaydedilmiş boyutu ayarla
             w, h = s.window_width, s.window_height
-            
-            # Ekran sınırlarına göre güvenli sığdırma (Safe Fit)
-            if screen_geo:
-                # Eğer pencere ekrandan büyükse küçült (%90 sınırına çek)
-                max_w = int(screen_geo.width() * 0.95)
-                max_h = int(screen_geo.height() * 0.95)
-                
-                w = min(w, max_w)
-                h = min(h, max_h)
-                
-                # Minimum boyut kontrolü
-                w = max(w, 1000)
-                h = max(h, 650)
-                
+
+            # Kaydedilmiş koordinat (-1, -1 değilse) hangi monitörün içinde kalıyorsa onu kullan
+            target_geo = primary_geo
+            has_saved_pos = not (s.window_x == -1 and s.window_y == -1)
+            if has_saved_pos and screens:
+                saved_pt = QPoint(s.window_x, s.window_y)
+                matched = next((sc.availableGeometry() for sc in screens if sc.availableGeometry().contains(saved_pt)), None)
+                if matched is not None:
+                    target_geo = matched
+                else:
+                    has_saved_pos = False
+
+            if target_geo:
+                max_w = max(1000, int(target_geo.width() * 0.95))
+                max_h = max(650, int(target_geo.height() * 0.95))
+                w = max(1000, min(w, max_w))
+                h = max(650, min(h, max_h))
                 self.resize(w, h)
-                
-                # Konumlandırma
-                if s.window_x >= 0 and s.window_y >= 0:
-                    # Kayıtlı konumu ekran sınırlarına çek
-                    x = max(screen_geo.left(), min(s.window_x, screen_geo.right() - w))
-                    y = max(screen_geo.top(), min(s.window_y, screen_geo.bottom() - h))
+
+                if has_saved_pos:
+                    x = max(target_geo.left(), min(s.window_x, target_geo.right() - w + 1))
+                    y = max(target_geo.top(), min(s.window_y, target_geo.bottom() - h + 1))
                     self.move(x, y)
                 else:
-                    # Ekranda ortala
-                    x = screen_geo.left() + (screen_geo.width() - w) // 2
-                    y = screen_geo.top() + (screen_geo.height() - h) // 2
+                    x = target_geo.left() + (target_geo.width() - w) // 2
+                    y = target_geo.top() + (target_geo.height() - h) // 2
                     self.move(x, y)
             else:
-                self.resize(w, h)
+                self.resize(max(1000, w), max(650, h))
         
         # Uygulama İkonu (Görev çubuğu için .ico dosyasını kullanıyoruz)
         icon_path = str(assets_dir() / "app_icon.ico")
@@ -183,13 +188,20 @@ class EypPortApp(QMainWindow):
         self.status_bar = StatusBar()
         main_layout.addWidget(self.status_bar)
 
+        # Odak çalmayan kompakt başarı bildirim yöneticisi (sağ alt köşe)
+        self.toast_manager = ToastManager(self)
+
         # WebEngine yüzeyini pencere ilk kez gösterilmeden önce sabitle:
         # İlk kez QWebEngineView (örn. Paraf-İmza-Mühür / UDF / HTML) eklendiğinde
         # Qt 6'nın Win32 HWND'yi yıkıp yeniden oluşturmasını (yeniden açılma hissini) önler.
         self._webengine_anchor = None
         try:
             from PySide6.QtWebEngineWidgets import QWebEngineView
+            from PySide6.QtWebEngineCore import QWebEnginePage
             anchor = QWebEngineView(central)
+            otr = get_off_the_record_profile()
+            if otr is not None:
+                anchor.setPage(QWebEnginePage(otr, anchor))
             anchor.setGeometry(0, 0, 1, 1)
             anchor.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             anchor.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -199,9 +211,11 @@ class EypPortApp(QMainWindow):
         except Exception:
             pass
 
-        # Başlangıç durumu
+        # Başlangıç durumu: Ana ekran tam genişlikte, belge yokken sol panel ve zoom gizli
         self.toolbar.set_export_enabled(False)
         self.toolbar.set_print_enabled(False)
+        self._refresh_recent_files_ui()
+        self._sync_workspace_chrome(showing_home=True)
 
     def _connect_signals(self):
         """Sinyal/slot bağlantıları."""
@@ -220,6 +234,10 @@ class EypPortApp(QMainWindow):
         # Welcome panel
         self.welcome_panel.file_dropped.connect(self._open_any_file)
         self.welcome_panel.file_browse_requested.connect(self._open_file_dialog)
+        self.welcome_panel.udf_browse_requested.connect(self._open_udf_dialog)
+        self.welcome_panel.recent_file_clicked.connect(self._open_recent_file)
+        self.welcome_panel.recent_file_removed.connect(self._remove_recent_file)
+        self.welcome_panel.clear_recent_requested.connect(self._clear_recent_files)
 
         # Metadata panel → dosya seçimi ve panel daraltma
         self.metadata_panel.file_selected.connect(self._on_file_selected)
@@ -237,32 +255,94 @@ class EypPortApp(QMainWindow):
         self.viewer_panel.zoom_changed.connect(self.status_bar.set_zoom)
         self.viewer_panel.tab_count_changed.connect(self._on_tab_count_changed)
         self.viewer_panel.package_focus_changed.connect(self._on_active_package_changed)
+        self.viewer_panel.active_attachment_changed.connect(self.metadata_panel.file_tree.select_attachment)
         self.viewer_panel.tab_added.connect(self.toolbar.add_workspace_tab)
         self.viewer_panel.tab_removed.connect(self.toolbar.remove_workspace_tab)
         self.viewer_panel.current_tab_changed.connect(self.toolbar.set_current_tab)
         self.viewer_panel.page_info_changed.connect(self.status_bar.set_page_navigation)
 
+    def _sync_workspace_chrome(self, showing_home: bool):
+        """Ana ekranda boş sol paneli ve zoom kontrollerini gizler; belge açıldığında geri getirir."""
+        total = max(sum(self.main_splitter.sizes()), self.width(), 900)
+        if showing_home:
+            self.metadata_panel.setVisible(False)
+            self.main_splitter.setSizes([0, total])
+            self.toolbar.set_sidebar_button_visible(False)
+            self.toolbar.set_sidebar_checked(False)
+            self.status_bar.set_page_navigation(0, 0, visible=False)
+            self.status_bar.set_zoom_controls_enabled(False)
+            self.status_bar.set_zoom_controls_visible(False)
+        else:
+            self.toolbar.set_sidebar_button_visible(True)
+            self.metadata_panel.setVisible(True)
+            if self._user_collapsed_sidebar:
+                self.main_splitter.setSizes([0, total])
+                self.toolbar.set_sidebar_checked(False)
+            else:
+                target_w = max(230, min(460, self._last_sidebar_width))
+                self.main_splitter.setSizes([target_w, max(400, total - target_w)])
+                self.toolbar.set_sidebar_checked(True)
+            self.status_bar.set_zoom_controls_visible(True)
+            self.status_bar.set_zoom_controls_enabled(self.viewer_panel.has_tabs)
+
+    def _refresh_recent_files_ui(self):
+        """Ana ekrandaki Son Açılan Belgeler listesini ayarlardan günceller."""
+        self.welcome_panel.set_recent_files(self._settings.get_recent_files(existing_only=True))
+
+    def _open_recent_file(self, file_path: str):
+        """Son açılan belgeler listesinden seçilen dosyayı açar."""
+        if not os.path.isfile(file_path):
+            self._settings.remove_recent_file(file_path)
+            self._refresh_recent_files_ui()
+            AppDialog.warning(
+                self,
+                "Dosya Bulunamadı",
+                "Seçilen dosya bulunamadı.",
+                f"\"{os.path.basename(file_path)}\" taşınmış veya silinmiş olabilir. Son açılanlar listesinden kaldırıldı.",
+                details=file_path,
+            )
+            return
+        self._open_any_file(file_path)
+
+    def _remove_recent_file(self, file_path: str):
+        """Tek bir dosyayı son açılanlar listesinden kaldırır."""
+        self._settings.remove_recent_file(file_path)
+        self._refresh_recent_files_ui()
+
+    def _clear_recent_files(self):
+        """Tüm son açılan belgeler geçmişini temizler."""
+        self._settings.clear_recent_files()
+        self._refresh_recent_files_ui()
+
     def _go_home(self):
         """Ana karşılama ekranına döner."""
+        self._refresh_recent_files_ui()
         self.viewer_stack.setCurrentWidget(self.welcome_panel)
-        self.status_bar.set_page_navigation(0, 0, visible=False)
+        self._sync_workspace_chrome(showing_home=True)
 
     def _on_toolbar_tab_selected(self, index: int):
-        """Üst çubuktaki sekmeye tıklandığında ilgili belgeyi gösterir."""
+        """Üst çubuktaki sekmeye tıklandığında ilgili belgeyi gösterir ve durumunu eşitler."""
         self.viewer_panel.select_tab(index)
         self.viewer_stack.setCurrentWidget(self.viewer_panel)
+        self._sync_workspace_chrome(showing_home=False)
+        self.viewer_panel.refresh_current_tab_state()
 
     def _toggle_sidebar(self):
         """Sol yazışma bilgileri panelini daraltır veya geri açar."""
+        if self.viewer_stack.currentWidget() is self.welcome_panel:
+            return
         sizes = self.main_splitter.sizes()
         if not sizes:
             return
         total = max(sum(sizes), self.width())
         if sizes[0] > 0:
             self._last_sidebar_width = max(230, min(460, sizes[0]))
+            self._user_collapsed_sidebar = True
             self.main_splitter.setSizes([0, total])
             self.toolbar.set_sidebar_checked(False)
         else:
+            self._user_collapsed_sidebar = False
+            self.metadata_panel.setVisible(True)
             target_w = max(230, min(460, self._last_sidebar_width))
             self.main_splitter.setSizes([target_w, max(400, total - target_w)])
             self.toolbar.set_sidebar_checked(True)
@@ -272,14 +352,18 @@ class EypPortApp(QMainWindow):
         sizes = self.main_splitter.sizes()
         if sizes and sizes[0] > 0:
             self._last_sidebar_width = max(230, min(460, sizes[0]))
+            self._user_collapsed_sidebar = True
             self.main_splitter.setSizes([0, max(sum(sizes), self.width())])
             self.toolbar.set_sidebar_checked(False)
 
     def _on_splitter_moved(self, _pos: int, _index: int):
         """Kullanıcı ayırıcıyı sürüklediğinde panel durumunu eşitler."""
+        if self.viewer_stack.currentWidget() is self.welcome_panel:
+            return
         sizes = self.main_splitter.sizes()
         if sizes:
             is_open = sizes[0] > 0
+            self._user_collapsed_sidebar = not is_open
             if is_open:
                 self._last_sidebar_width = max(230, min(460, sizes[0]))
             self.toolbar.set_sidebar_checked(is_open)
@@ -290,13 +374,22 @@ class EypPortApp(QMainWindow):
         doğrulama sonucuna dayalı durum bilgisi üretir.
         """
         real_count = len([f for f in (package.all_files or []) if f.category != "sig_card"])
-        status_lower = (package.signature_status or "").lower()
+        status_lower = (package.signature_status or "").replace("İ", "i").replace("I", "ı").lower()
 
         if package.package_type == "udf":
             return f"UDF Belgesi • {package.file_name}", None
 
+        if package.package_type == "imz":
+            signer = (package.metadata.signer_name or "").strip() if package.metadata else ""
+            note = f"İmzacı: {signer}" if signer else "CAdES İmza Dosyası"
+            return f"İmza Dosyası • {package.file_name} • {note}", None
+
         if package.package_type in ("kep", "eml"):
             label = "KEP İletisi" if package.package_type == "kep" else "EML İletisi"
+            if package.is_valid is False:
+                return f"{label} • {real_count} belge • İç paket bütünlük uyuşmazlığı", False
+            if package.is_valid is True:
+                return f"{label} • {real_count} belge • İç paket bütünlüğü doğrulandı", True
             meta = package.metadata
             has_sig = bool(
                 meta and (meta.signer_certs or meta.sealer_certs or meta.signer_name)
@@ -305,10 +398,10 @@ class EypPortApp(QMainWindow):
             return f"{label} • {real_count} belge • {sig_note}", None
 
         ver = f"EYP {package.metadata.version}" if (package.metadata and package.metadata.version) else "EYP Paketi"
-        if "uyuşmazlığ" in status_lower or "hata" in status_lower:
+        if package.is_valid is False or "uyuşmazlığ" in status_lower or "uyuşmazlık" in status_lower or "hata" in status_lower:
             return f"{ver} • {real_count} belge • Bütünlük uyuşmazlığı", False
-        if package.is_valid and ("doğrulandı" in status_lower or "verified" in status_lower):
-            return f"{ver} • {real_count} belge • Dosya bütünlüğü doğrulandı (SHA-512)", True
+        if package.is_valid is True and ("doğrulandı" in status_lower or "verified" in status_lower):
+            return f"{ver} • {real_count} belge • Dosya bütünlüğü doğrulandı", True
         return f"{ver} • {real_count} belge • Bütünlük kontrol edilmedi", None
 
     def _update_window_and_status(self, package: EYPPackage):
@@ -334,15 +427,16 @@ class EypPortApp(QMainWindow):
         self._theme_timer.start(5000)
 
     def _check_theme_change(self):
-        """Sistem teması değiştiğinde tüm arayüzü günceller."""
+        """Sistem teması değiştiğinde tüm arayüzü günceller (iç paketleri yeniden açmadan)."""
         if ThemeManager.instance().check_for_changes():
             self._apply_stylesheet()
             self.toolbar.refresh_theme()
             self.metadata_panel.refresh_theme()
+            self.welcome_panel.refresh_theme()
             self.status_bar.refresh_theme()
             self.viewer_panel.refresh_theme()
+            self.toast_manager.refresh_theme()
             if self._current_package:
-                self.metadata_panel.update_data(self._current_package)
                 self._update_window_and_status(self._current_package)
     
     def _setup_shortcuts(self):
@@ -350,6 +444,8 @@ class EypPortApp(QMainWindow):
         # Ctrl+O: Dosya aç
         QShortcut(QKeySequence("Ctrl+O"), self, self._open_file_dialog)
         QShortcut(QKeySequence("Ctrl+U"), self, self._open_udf_dialog)
+        # Ctrl+W: Aktif sekmeyi kapat
+        QShortcut(QKeySequence("Ctrl+W"), self, self._close_current_tab)
         # Ctrl+P: Yazdır
         QShortcut(QKeySequence("Ctrl+P"), self, self._print_current)
         # Ctrl+E: Dışa aktar
@@ -431,12 +527,12 @@ class EypPortApp(QMainWindow):
             elif file_kind == "package":
                 self._open_package(file_path)
             else:
-                msg = QMessageBox(self)
-                msg.setWindowTitle("Desteklenmeyen Dosya")
-                msg.setText(reason)
-                msg.setIcon(QMessageBox.Icon.Warning)
-                ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                msg.exec()
+                AppDialog.warning(
+                    self,
+                    "Desteklenmeyen Dosya",
+                    "Bu dosya türü açılamıyor.",
+                    reason,
+                )
 
     def _open_any_file(self, file_path: str):
         """Desteklenen dosya tipini uygun açma akışına yönlendirir."""
@@ -446,12 +542,12 @@ class EypPortApp(QMainWindow):
         elif file_kind == "package":
             self._open_package(file_path)
         else:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Desteklenmeyen Dosya")
-            msg.setText(reason)
-            msg.setIcon(QMessageBox.Icon.Warning)
-            ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            AppDialog.warning(
+                self,
+                "Desteklenmeyen Dosya",
+                "Bu dosya türü açılamıyor.",
+                reason,
+            )
 
     def _open_udf_dialog(self):
         """Tek UDF dosyası seçme diyaloğu."""
@@ -472,12 +568,12 @@ class EypPortApp(QMainWindow):
                 if file_kind == "udf":
                     self._open_udf_file(file_path)
                 else:
-                    msg = QMessageBox(self)
-                    msg.setWindowTitle("Desteklenmeyen UDF")
-                    msg.setText(reason)
-                    msg.setIcon(QMessageBox.Icon.Warning)
-                    ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                    msg.exec()
+                    AppDialog.warning(
+                        self,
+                        "Desteklenmeyen UDF",
+                        "Seçilen dosya geçerli bir UDF belgesi değil.",
+                        reason,
+                    )
 
     def _open_udf_file(self, file_path: str):
         """Tek başına duran UDF dosyasını görüntüleyiciye açar."""
@@ -504,11 +600,20 @@ class EypPortApp(QMainWindow):
             )
             
             self._settings.add_recent_file(file_path)
+            self._refresh_recent_files_ui()
             self._update_ui_for_package(package)
         except FileNotFoundError as e:
-            self._show_error("Dosya Bulunamadı", str(e))
+            self._show_error(
+                "Dosya Bulunamadı",
+                "Seçilen UDF dosyası bulunamadı.",
+                details=str(e),
+            )
         except Exception as e:
-            self._show_error("UDF Açma Hatası", str(e))
+            self._show_error(
+                "UDF Açma Hatası",
+                "UDF belgesi açılırken bir hata oluştu.",
+                details=str(e),
+            )
 
     def _update_ui_for_package(self, package: EYPPackage):
         """Paket verisi ile tüm UI bileşenlerini günceller."""
@@ -521,6 +626,7 @@ class EypPortApp(QMainWindow):
         if package.main_document:
             self.viewer_panel.open_document(package.main_document, package)
 
+        self._sync_workspace_chrome(showing_home=False)
         self.toolbar.set_export_enabled(True)
         self.toolbar.set_print_enabled(True)
 
@@ -529,7 +635,12 @@ class EypPortApp(QMainWindow):
         try:
             file_kind, reason = self._classify_input_file(file_path)
             if file_kind != "package":
-                QMessageBox.warning(self, "Desteklenmeyen Dosya", reason)
+                AppDialog.warning(
+                    self,
+                    "Desteklenmeyen Dosya",
+                    "Bu dosya türü açılamıyor.",
+                    reason,
+                )
                 return
 
             self.status_bar.set_signature_status("Paket açılıyor...", None)
@@ -537,29 +648,46 @@ class EypPortApp(QMainWindow):
             
             package = self._handler.open_package(file_path)
             self._settings.add_recent_file(file_path)
+            self._refresh_recent_files_ui()
             self._update_ui_for_package(package)
             
         except FileNotFoundError as e:
-            self._show_error("Dosya Bulunamadı", str(e))
+            self._show_error(
+                "Dosya Bulunamadı",
+                "Seçilen paket dosyası bulunamadı.",
+                details=str(e),
+            )
         except ValueError as e:
-            self._show_error("Geçersiz Dosya", str(e))
+            self._show_error(
+                "Geçersiz Dosya",
+                "Dosya geçerli bir paket yapısına sahip değil.",
+                details=str(e),
+            )
         except Exception as e:
             _logger.error(f"Paket açma hatası: {e}")
-            self._show_error("Paket Açma Hatası", str(e))
+            self._show_error(
+                "Paket Açma Hatası",
+                "Paket açılırken bir hata oluştu.",
+                details=str(e),
+            )
     
     def _on_file_selected(self, attachment: EYPAttachment):
         """Metadata panelinden dosya seçildiğinde."""
         self.viewer_stack.setCurrentWidget(self.viewer_panel)
         self.viewer_panel.open_document(attachment, self._current_package)
+        self._sync_workspace_chrome(showing_home=False)
             
     def _on_tab_count_changed(self, count: int):
         """Tüm sekmeler kapatıldığında karşılama ekranına döner."""
         if count == 0:
+            self._refresh_recent_files_ui()
             self.viewer_stack.setCurrentWidget(self.welcome_panel)
             self.status_bar.reset()
             self.setWindowTitle(self.APP_TITLE)
             self._current_package = None
             self.metadata_panel.clear_data()
+            self._user_collapsed_sidebar = False
+            self._sync_workspace_chrome(showing_home=True)
 
     def _on_active_package_changed(self, package: Optional[EYPPackage]):
         """Aktif sekme başka bir pakete geçtiğinde sol panel ve durum çubuğunu günceller."""
@@ -580,7 +708,7 @@ class EypPortApp(QMainWindow):
     
     def _export_all(self):
         """Tüm paketi dışa aktarır."""
-        if not self._current_package:
+        if not self._current_package or self.viewer_stack.currentWidget() is self.welcome_panel:
             return
         
         output_dir = QFileDialog.getExistingDirectory(
@@ -588,106 +716,157 @@ class EypPortApp(QMainWindow):
         )
         
         if output_dir:
-            count = self._exporter.export_all(self._current_package, output_dir)
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Dışa Aktarma")
-            msg.setText(f"{count} dosya başarıyla aktarıldı.\n\n{output_dir}")
-            msg.setIcon(QMessageBox.Icon.Information)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            try:
+                count = self._exporter.export_all(self._current_package, output_dir)
+            except Exception as e:
+                AppDialog.error(
+                    self,
+                    "Dışa Aktarma Hatası",
+                    "Dosyalar dışa aktarılamadı.",
+                    "Hedef dizine yazılırken bir hata oluştu.",
+                    details=str(e),
+                )
+                return
+
+            if count > 0:
+                folder_name = os.path.basename(os.path.normpath(output_dir)) or output_dir
+                self.status_bar.show_temp_message(f"{count} dosya dışa aktarıldı.")
+                self.toast_manager.show_success(
+                    f"{count} dosya dışa aktarıldı.",
+                    detail=folder_name,
+                )
+            else:
+                AppDialog.warning(
+                    self,
+                    "Dışa Aktarma",
+                    "Dışa aktarılacak dosya bulunamadı.",
+                    "Paket içinde dışa aktarılabilir dosya yok veya hedef dizine yazılamadı.",
+                )
     
     def _print_current(self):
-        """Aktif belgeyi yazdırır."""
+        """Aktif belgeyi yazdırır (çakışma korumalı, tembel PDF render ve sayfa aralığı destekli)."""
+        if self.viewer_stack.currentWidget() is self.welcome_panel:
+            return
+        if self._print_in_progress:
+            self.status_bar.show_temp_message("Önceki yazdırma işlemi sürüyor, lütfen bekleyin.")
+            return
+
         session = self.viewer_panel.get_current_session()
         if not session:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Yazdırma")
-            msg.setText("Yazdırılacak aktif bir belge bulunamadı.")
-            msg.setIcon(QMessageBox.Icon.Warning)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            AppDialog.warning(
+                self,
+                "Yazdırma",
+                "Yazdırılacak aktif bir belge bulunamadı.",
+                "Yazdırma işlemini başlatmak için önce bir belge açın.",
+            )
             return
-            
-        if session.is_html or session.is_text or session.is_xml or session.is_udf or session.is_sig_card:
+
+        if (
+            session.is_html
+            or session.is_eml
+            or session.is_text
+            or session.is_xml
+            or session.is_udf
+            or session.is_sig_card
+            or session.is_signature
+        ):
             doc_tab = self.viewer_panel.tab_widget.currentWidget()
             if doc_tab:
                 from PySide6.QtPrintSupport import QPrinter, QPrintDialog
-                from PySide6.QtCore import QTimer, QMarginsF
+                from PySide6.QtCore import QMarginsF
                 from PySide6.QtGui import QPageLayout
-                
-                self._current_qprinter = QPrinter(QPrinter.PrinterMode.HighResolution)
-                self._current_qprinter.setDocName(session.file_name)
+
+                printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+                printer.setDocName(session.file_name)
 
                 # Yazıcıya fiziksel marjinleri zorla (SADECE imza kartı ise)
                 if session.is_sig_card:
-                    self._current_qprinter.setPageLayout(
+                    printer.setPageLayout(
                         QPageLayout(
-                            self._current_qprinter.pageLayout().pageSize(),
-                            self._current_qprinter.pageLayout().orientation(),
+                            printer.pageLayout().pageSize(),
+                            printer.pageLayout().orientation(),
                             QMarginsF(15, 15, 15, 15),
                             QPageLayout.Unit.Millimeter
                         )
                     )
-                
-                dialog = QPrintDialog(self._current_qprinter, self)
+
+                dialog = QPrintDialog(printer, self)
                 dialog.setWindowTitle("Yazdır")
-                
+
                 if dialog.exec() == QPrintDialog.DialogCode.Accepted:
+                    self._print_in_progress = True
+                    self._current_qprinter = printer
+
                     def _finish_web_print(ok: bool):
-                        if ok:
-                            self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
-                            msg = QMessageBox(self)
-                            msg.setWindowTitle("Yazdırma")
-                            msg.setText("Belge başarıyla yazıcıya gönderildi.")
-                            msg.setIcon(QMessageBox.Icon.Information)
-                            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                            msg.exec()
-                        else:
-                            self.status_bar.set_signature_status("Yazdırma başarısız oldu.", False)
-                            err_msg = QMessageBox(self)
-                            err_msg.setWindowTitle("Yazdırma Hatası")
-                            err_msg.setText("Belge yazdırılırken bir hata oluştu.")
-                            err_msg.setIcon(QMessageBox.Icon.Warning)
-                            err_msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                            err_msg.exec()
+                        self._print_in_progress = False
                         self._current_qprinter = None
+                        if ok:
+                            self.status_bar.show_temp_message("Belge yazıcıya iletildi.")
+                            self.toast_manager.show_success(
+                                "Belge yazıcıya iletildi.",
+                                detail=session.file_name,
+                            )
+                        else:
+                            self.status_bar.show_temp_message("Yazdırma işlemi başarısız oldu.")
+                            AppDialog.error(
+                                self,
+                                "Yazdırma Hatası",
+                                "Belge yazıcıya gönderilemedi.",
+                                "Yazdırma işlemi sırasında bir hata oluştu. Yazıcı durumunu kontrol edip tekrar deneyin.",
+                            )
 
                     def _start_web_print():
-                        if not doc_tab.print_document(self._current_qprinter, _finish_web_print):
+                        if not doc_tab.print_document(printer, _finish_web_print):
+                            self._print_in_progress = False
                             self._current_qprinter = None
+                            AppDialog.error(
+                                self,
+                                "Yazdırma Hatası",
+                                "Yazdırma işlemi başlatılamadı.",
+                                "Aktif belge görünümü yazdırma isteğini işleyemedi.",
+                            )
 
-                    QTimer.singleShot(100, _start_web_print)
-                else:
-                    self._current_qprinter = None
+                    QTimer.singleShot(50, self, _start_web_print)
             return
 
         if not session.is_pdf and not session.is_visual:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Yazdırma")
-            msg.setText("Bu format henüz yazdırmayı desteklemiyor.")
-            msg.setIcon(QMessageBox.Icon.Warning)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            AppDialog.warning(
+                self,
+                "Yazdırma",
+                "Bu dosya türü yazdırmayı desteklemiyor.",
+                "Yalnızca desteklenen belge ve görsel formatları yazdırılabilir.",
+            )
             return
-        
-        # Tüm sayfaların pixmap'lerini topla (PDF/Resim için)
-        pixmaps = []
-        for i in range(session.total_pages):
-            pixmap = session.get_page_pixmap(i, dpi=200)
-            if pixmap:
-                pixmaps.append(pixmap)
-        
-        if pixmaps:
-            if self._printer.print_pixmaps(pixmaps, self, session.file_name):
-                msg = QMessageBox(self)
-                msg.setWindowTitle("Yazdırma")
-                msg.setText("Belge başarıyla yazıcıya gönderildi.")
-                msg.setIcon(QMessageBox.Icon.Information)
-                msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                msg.exec()
-                self.status_bar.set_signature_status("Yazdırma tamamlandı.", True)
-            else:
-                self.status_bar.set_signature_status("Yazdırma iptal edildi veya hata oluştu.", False)
+
+        # PDF/Resim yazdırma: Yalnızca diyalog onaylandıktan sonra seçilen sayfaları render et
+        self._print_in_progress = True
+        try:
+            ok = self._printer.print_lazy_pages(
+                total_pages=session.total_pages,
+                render_page_fn=lambda i: session.get_page_pixmap(i, dpi=200, for_print=True),
+                parent=self,
+                document_name=session.file_name,
+            )
+        finally:
+            self._print_in_progress = False
+
+        if ok:
+            self.status_bar.show_temp_message("Belge yazıcıya iletildi.")
+            self.toast_manager.show_success(
+                "Belge yazıcıya iletildi.",
+                detail=session.file_name,
+            )
+        elif self._printer.last_cancelled:
+            self.status_bar.show_temp_message("Yazdırma iptal edildi.")
+        else:
+            self.status_bar.show_temp_message("Yazdırma işlemi başarısız oldu.")
+            AppDialog.error(
+                self,
+                "Yazdırma Hatası",
+                "Belge yazıcıya gönderilemedi.",
+                "Yazdırma işlemi sırasında bir hata oluştu.",
+                details=self._printer.last_error or "",
+            )
     
     def _show_settings(self):
         """Ayarlar diyaloğunu gösterir."""
@@ -710,7 +889,7 @@ class EypPortApp(QMainWindow):
             self.viewer_panel._close_tab(idx)
             
             if not self.viewer_panel.has_tabs:
-                self.viewer_stack.setCurrentWidget(self.welcome_panel)
+                self._go_home()
     
     def _toggle_fullscreen(self):
         """Tam ekran geçişi."""
@@ -734,26 +913,29 @@ class EypPortApp(QMainWindow):
         event.ignore()
     
     def dropEvent(self, event: QDropEvent):
-        opened_udf = False
+        accepted = False
         for url in event.mimeData().urls():
             file_path = url.toLocalFile()
             if os.path.isfile(file_path):
                 file_kind, reason = self._classify_input_file(file_path)
                 if file_kind == "udf":
+                    accepted = True
                     self._open_udf_file(file_path)
-                    opened_udf = True
                     continue
                 if file_kind == "package":
-                    if opened_udf:
-                        continue
+                    accepted = True
                     self._open_package(file_path)
-                    break
-                msg = QMessageBox(self)
-                msg.setWindowTitle("Desteklenmeyen Dosya")
-                msg.setText(reason)
-                msg.setIcon(QMessageBox.Icon.Warning)
-                msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-                msg.exec()
+                    continue
+                AppDialog.warning(
+                    self,
+                    "Desteklenmeyen Dosya",
+                    "Bırakılan dosya açılamıyor.",
+                    reason,
+                )
+        if accepted:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
     
     # ═══════════════════════════════════════════════════════════
     # PENCERE YAŞAM DÖNGÜSÜ
@@ -778,12 +960,13 @@ class EypPortApp(QMainWindow):
         # Geçici dosyaları temizle (TempManager.atexit ile de yapılır)
         event.accept()
     
-    def _show_error(self, title: str, message: str):
-        """Hata mesajı gösterir."""
-        msg = QMessageBox(self)
-        msg.setWindowTitle(title)
-        msg.setText(message)
-        msg.setIcon(QMessageBox.Icon.Critical)
-        ok_btn = msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-        msg.exec()
+    def _show_error(self, title: str, message: str, description: str = "", details: str = ""):
+        """Hata mesajı gösterir (teknik ayrıntılar varsa açılabilir Ayrıntılar bölümünde sunar)."""
+        AppDialog.error(
+            self,
+            title=title,
+            message=message,
+            description=description,
+            details=details,
+        )
         self.status_bar.set_signature_status(f"Hata: {message[:50]}", False)

@@ -7,6 +7,11 @@ istemci tarafında keskin vektörel <svg> QR kodu üretir.
 
 from __future__ import annotations
 
+import html as _html
+import logging
+
+_logger = logging.getLogger("EypPort")
+
 # Sürüm 1..10 için ECC Level M (total_codewords, ec_per_block, num_blocks_g1, data_cw_g1, num_blocks_g2, data_cw_g2)
 _VERSION_TABLE_M: dict[int, tuple[int, int, int, int, int, int]] = {
     1:  (26,  10, 1, 16, 0, 0),
@@ -317,6 +322,26 @@ def _build_matrix(payload: bytes) -> list[list[int]]:
                 v = grid[r][c]
                 if v == grid[r][c + 1] == grid[r + 1][c] == grid[r + 1][c + 1]:
                     score += 3
+        # Rule 3: Finder-like patterns (10111010000 or 00001011101)
+        pat_a = (1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0)
+        pat_b = (0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1)
+        for r in range(size):
+            row = grid[r]
+            for c in range(size - 10):
+                seg = tuple(row[c:c + 11])
+                if seg == pat_a or seg == pat_b:
+                    score += 40
+        for c in range(size):
+            for r in range(size - 10):
+                seg = tuple(grid[r + k][c] for k in range(11))
+                if seg == pat_a or seg == pat_b:
+                    score += 40
+        # Rule 4: Dark/light balance deviation from 50%
+        dark = sum(sum(row) for row in grid)
+        total = size * size
+        percent = (dark * 100) / total if total else 50.0
+        k = int(abs(percent - 50.0) // 5)
+        score += k * 10
         return score
 
     best_grid: list[list[int]] = []
@@ -337,17 +362,19 @@ def _build_matrix(payload: bytes) -> list[list[int]]:
     return best_grid
 
 
-def generate_qr_svg(data: str, quiet_zone: int = 2, css_class: str = "udf-validation-qr") -> str:
-    """Verilen metin için keskin, tek <path>'li şeffaf arka planlı QR SVG döndürür."""
+def generate_qr_svg(data: str, quiet_zone: int = 4, css_class: str = "udf-validation-qr") -> str:
+    """Verilen metin için ISO/IEC 18004 uyumlu (quiet_zone=4) tek <path>'li QR SVG döndürür."""
     text = (data or "").strip()
     if not text:
         return ""
     try:
         matrix = _build_matrix(text.encode("utf-8"))
-    except Exception:
+    except Exception as exc:
+        _logger.warning("[qr_svg] QR kod üretilemedi (uzunluk=%d): %s", len(text), exc)
         return ""
     n = len(matrix)
-    vb = n + 2 * quiet_zone
+    qz = max(0, int(quiet_zone))
+    vb = n + 2 * qz
     cmds: list[str] = []
     for r, row in enumerate(matrix):
         c = 0
@@ -356,12 +383,13 @@ def generate_qr_svg(data: str, quiet_zone: int = 2, css_class: str = "udf-valida
                 start = c
                 while c < n and row[c]:
                     c += 1
-                cmds.append(f"M{start + quiet_zone},{r + quiet_zone}h{c - start}v1h-{c - start}z")
+                cmds.append(f"M{start + qz},{r + qz}h{c - start}v1h-{c - start}z")
             else:
                 c += 1
     path_d = "".join(cmds)
+    safe_class = _html.escape(css_class or "udf-validation-qr", quote=True)
     return (
-        f'<svg class="{css_class}" xmlns="http://www.w3.org/2000/svg" '
+        f'<svg class="{safe_class}" xmlns="http://www.w3.org/2000/svg" '
         f'viewBox="0 0 {vb} {vb}" shape-rendering="crispEdges" aria-label="UYAP Doğrulama QR Kodu">'
         f'<rect width="{vb}" height="{vb}" fill="#ffffff"/>'
         f'<path d="{path_d}" fill="#111111"/>'

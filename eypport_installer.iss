@@ -4,7 +4,7 @@
 [Setup]
 AppId={{E6D9272F-08E9-407B-9F52-6FA84E87022B}
 AppName=EypPort
-AppVersion=1.0
+AppVersion=1.0.7
 AppPublisher=Av. Hakan Orhan
 AppPublisherURL=https://www.baroport.com
 AppSupportURL=https://www.baroport.com

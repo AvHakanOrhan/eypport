@@ -14,7 +14,7 @@ Uygulama, kullanıcıyı doğrudan tanımlayabilecek **ad, soyad, e‑posta adre
 Uygulama, kullanıcının seçtiği/aktardığı dosyaların içeriğini yalnızca görüntüleme/doğrulama amacıyla **yerel olarak** işler.
 
 Uygulama ayrıca çalışmasını sürdürebilmek için cihaz üzerinde bazı veriler oluşturabilir:
-- **Ayarlar/Yapılandırma:** Uygulama tercihleri (ör. dosya ilişkilendirme seçenekleri).
+- **Ayarlar/Yapılandırma ve Son Açılan Belgeler:** Uygulama tercihleri (pencere boyutu, dosya ilişkilendirme seçenekleri) ile ana ekranda hızlı erişim sağlayan *Son Açılan Belgeler* dosya yolları yerel ayar dosyasında saklanır ve istenildiğinde ana ekrandan tekil olarak veya topluca temizlenebilir.
 - **Yerel log (kayıt) dosyaları:** Hata ayıklama ve sorun tespiti için cihazda log dosyası oluşturulabilir. Loglar; çalıştırma bilgileri, hata mesajları ve bazı durumlarda açılan dosyaya ilişkin **dosya yolu/adı** gibi teknik ayrıntılar içerebilir.
 
 Bu veriler cihazınızda kalır; geliştiriciye otomatik olarak iletilmez.
@@ -22,20 +22,15 @@ Bu veriler cihazınızda kalır; geliştiriciye otomatik olarak iletilmez.
 ## 4) İnternet / Ağ Erişimi
 Uygulama **bir e‑posta sunucusuna bağlanmaz**, e‑posta **çekmez**, kullanıcı adına e‑posta **göndermez/almaz**.
 
-### b) İnternet Kullanımı (Yalnızca .eml İçindeki Harici Kaynaklar İçin)
-Uygulama, açılan **.eml** dosyasının içeriğinde bulunan harici kaynaklara (örneğin; resim, tablo, stil dosyası, şablon gibi **HTTPS** uzantılı internet adresleri) erişmek için internet bağlantısı kullanabilir. Bu erişim, yalnızca e‑posta içeriğinin doğru ve eksiksiz görüntülenebilmesi amacıyla gerçekleştirilir. Bunun dışında internet bağlantısı kurmaz.
+Güvenlik ve gizlilik amacıyla gömülü görüntüleyici (`QtWebEngine`) kayıt dışı (off-the-record) profilde çalışır; açılan `.eml` veya HTML belgelerindeki uzak ağ kaynakları, harici betikler (JavaScript) ve eklentiler varsayılan olarak engellenir. Uygulama kendi başına internet bağlantısı kurmaz.
 
-Uygulama, görüntülenen içerikte **harici kaynaklar** (ör. resim, stil dosyası, şablon) bulunuyorsa ve içerik bunu gerektiriyorsa, yalnızca görüntülemenin doğru yapılabilmesi için bu kaynakları **internet üzerinden indirebilir**. Bu kullanım, ilgili içeriğin (örn. .eml veya .udf içinde yer alan HTML) yapısına bağlıdır.
-
-Ek olarak, Uygulama içinden **https://www.baroport.com** adresi varsayılan tarayıcıda açılabilir. Bu durumda ilgili web sitesinin kendi gizlilik politikası geçerlidir.
+Ek olarak, Uygulama içinden **https://www.baroport.com** veya kullanıcının açıkça tıkladığı bir dış bağlantı varsayılan sistem tarayıcısında açılabilir. Bu durumda ilgili web sitesinin kendi gizlilik politikası geçerlidir.
 
 ## 5) Üçüncü Taraflarla Paylaşım
-Uygulama, kişisel verilerinizi geliştiricinin kontrolündeki bir sunucuya aktarmadığı için, geliştirici tarafından üçüncü taraflarla bir **paylaşım yapılmaz**.
-
-Ancak harici kaynakların indirildiği durumlarda, bağlantının doğası gereği IP adresi gibi bazı teknik bilgiler, **harici kaynağı barındıran üçüncü taraf sunuculara** iletilebilir. Bu teknik verilerin işlenmesi, ilgili üçüncü taraf hizmet sağlayıcılarının politikalarına tabidir.
+Uygulama, kişisel verilerinizi geliştiricinin veya üçüncü tarafların kontrolündeki sunuculara aktarmadığı için herhangi bir **veri paylaşımı yapılmaz**.
 
 ## 6) Güvenlik (Yerelden Dışarı Veri Sızdırma Engeli)
-Uygulama içinde kullanılan Chromium tabanlı bileşen (Qt WebEngine), yerel bir dosya içeriğinden internetteki bir siteye keyfi veri gönderimi yapılmasını engelleyecek güvenlik kısıtları uygular. Uygulama tasarımı gereği, cihazdan dışarıya otomatik veri gönderimi hedeflenmez; ihtiyaç halinde yalnızca içerikteki harici kaynaklar **indirilebilir**.
+Uygulama içinde kullanılan Chromium tabanlı bileşen (`QtWebEngine`), kayıt dışı profilde ve uzak ağ erişimi/betikler kapalı olacak şekilde yapılandırılmıştır. Cihazdan dışarıya otomatik veri aktarımı veya telemetri yapılmaz; geçici açma klasörleri oturum kapandığında temizlenir.
 
 ## 7) Saklama Süresi
 - Yerel ayarlar ve loglar, siz silene kadar cihazınızda kalabilir.

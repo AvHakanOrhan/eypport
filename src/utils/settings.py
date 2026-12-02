@@ -6,6 +6,7 @@ JSON serialize/deserialize + merge + validation.
 """
 
 import json
+import os
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Optional
@@ -74,14 +75,34 @@ class SettingsManager:
             with open(self._settings_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             
-            # Merge: sadece bilinen alanları al
+            # Merge: sadece bilinen ve tip uyumlu alanları al
+            if not isinstance(data, dict):
+                return defaults
             default_dict = asdict(defaults)
             for key, value in data.items():
-                if key in default_dict:
-                    # Tip uyumluluğu kontrolü
-                    expected_type = type(default_dict[key])
-                    if isinstance(value, expected_type) or value is None:
+                if key not in default_dict or value is None:
+                    continue
+                expected_type = type(default_dict[key])
+                if expected_type is bool:
+                    if isinstance(value, bool):
                         default_dict[key] = value
+                elif expected_type is int:
+                    # Python'da bool, int alt sınıfıdır — bool'u reddet
+                    if isinstance(value, int) and not isinstance(value, bool):
+                        default_dict[key] = value
+                elif expected_type is float:
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        default_dict[key] = float(value)
+                elif expected_type is list:
+                    if isinstance(value, list):
+                        if key == "recent_files":
+                            default_dict[key] = [x for x in value if isinstance(x, str)]
+                        else:
+                            default_dict[key] = value
+                elif isinstance(value, expected_type):
+                    if key == "theme" and value not in ("light", "dark"):
+                        continue
+                    default_dict[key] = value
             
             return AppSettings(**default_dict)
             
@@ -99,16 +120,52 @@ class SettingsManager:
             print(f"[Settings] Ayar dosyası yazılamadı: {e}")
     
     def add_recent_file(self, file_path: str):
-        """Son açılan dosya listesine ekler."""
-        # Varsa kaldır (en başa eklemek için)
-        if file_path in self._settings.recent_files:
-            self._settings.recent_files.remove(file_path)
-        
-        # En başa ekle
-        self._settings.recent_files.insert(0, file_path)
-        
-        # Limit uygula
-        max_count = self._settings.max_recent_files
+        """Son açılan dosya listesine ekler (yol normalizasyonu ve tekilleştirme ile)."""
+        if not file_path:
+            return
+        norm_path = os.path.normpath(file_path)
+        norm_key = os.path.normcase(norm_path)
+        self._settings.recent_files = [
+            p for p in self._settings.recent_files
+            if isinstance(p, str) and os.path.normcase(os.path.normpath(p)) != norm_key
+        ]
+        self._settings.recent_files.insert(0, norm_path)
+        max_count = max(1, int(self._settings.max_recent_files or 10))
         self._settings.recent_files = self._settings.recent_files[:max_count]
-        
         self.save()
+
+    def get_recent_files(self, existing_only: bool = True) -> list[str]:
+        """Son açılan dosyaları döndürür."""
+        result: list[str] = []
+        seen: set[str] = set()
+        for raw in self._settings.recent_files:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            norm = os.path.normpath(raw)
+            key = os.path.normcase(norm)
+            if key in seen:
+                continue
+            if existing_only and not os.path.isfile(norm):
+                continue
+            seen.add(key)
+            result.append(norm)
+        return result
+
+    def remove_recent_file(self, file_path: str):
+        """Belirtilen dosyayı son açılanlar listesinden kaldırır."""
+        if not file_path:
+            return
+        target_key = os.path.normcase(os.path.normpath(file_path))
+        before = len(self._settings.recent_files)
+        self._settings.recent_files = [
+            p for p in self._settings.recent_files
+            if isinstance(p, str) and os.path.normcase(os.path.normpath(p)) != target_key
+        ]
+        if len(self._settings.recent_files) != before:
+            self.save()
+
+    def clear_recent_files(self):
+        """Tüm son açılan dosyalar listesini temizler."""
+        if self._settings.recent_files:
+            self._settings.recent_files = []
+            self.save()

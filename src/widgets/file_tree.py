@@ -44,17 +44,17 @@ def _resolve_signature_indicator(package: EYPPackage) -> tuple[str, str, str]:
     Kriptografik doğrulama yapılmadan 'Elektronik imza doğrulandı' demez.
     """
     c = ThemeManager.instance().colors
-    status_lower = (package.signature_status or "").lower()
+    status_lower = (package.signature_status or "").replace("İ", "i").replace("I", "ı").lower()
     meta = package.metadata
     has_sig_info = bool(
         meta.signer_certs or meta.sealer_certs or meta.paraf_certs
         or meta.signer_name or meta.sealer_name or meta.paraphers
     )
 
-    if "uyuşmazlığ" in status_lower or "hata" in status_lower:
+    if package.is_valid is False or "uyuşmazlığ" in status_lower or "uyuşmazlık" in status_lower or "hata" in status_lower:
         return ("shield-x", c["ERROR"], "Bütünlük uyuşmazlığı")
 
-    if package.package_type == "eyp" and package.is_valid and ("doğrulandı" in status_lower or "verified" in status_lower):
+    if package.is_valid is True and ("doğrulandı" in status_lower or "verified" in status_lower):
         return ("shield-check", c["SUCCESS"], "Bütünlük doğrulandı")
 
     if has_sig_info:
@@ -69,11 +69,14 @@ class FileTree(QWidget):
     file_clicked = Signal(object)       # EYPAttachment
     auto_open_requested = Signal(object)
 
+    _TECH_EXTS = ('.imz', '.p7s', '.p7m', '.rels', '.psmdcp', '.psm', '.dcp')
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("fileTree")
         self._handler = EYPHandler()
         self._current_package: EYPPackage | None = None
+        self._update_generation: int = 0
         self._setup_ui()
 
     def _setup_ui(self):
@@ -128,16 +131,20 @@ class FileTree(QWidget):
 
     def update_files(self, package: EYPPackage):
         """Dosya listesini günceller."""
+        self._update_generation += 1
+        current_gen = self._update_generation
         self._current_package = package
         self.tree.clear()
 
         if package.main_document:
             self._add_attachment_item(self.tree, package.main_document, is_main=True)
 
-        # Teknik dosyaları gizle (.imz, .p7s vb.)
+        # Teknik dosyaları ve ana belge mükerrerini filtrele (bağımsız .imz hariç)
+        hide_exts = ('.rels', '.psmdcp', '.psm', '.dcp') if package.package_type == "imz" else self._TECH_EXTS
+        main_path = package.main_document.path if package.main_document else None
         filtered_attachments = [
             a for a in package.attachments
-            if not any(a.name.lower().endswith(s) for s in ['.imz', '.p7s', '.p7m', '.rels', '.psmdcp', '.psm', '.dcp'])
+            if a.path != main_path and not a.name.lower().endswith(hide_exts)
         ]
 
         sorted_attachments = sorted(
@@ -147,8 +154,6 @@ class FileTree(QWidget):
 
         first_useful_document = None
         for att in sorted_attachments:
-            if package.main_document and att.path == package.main_document.path:
-                continue
             item = self._add_attachment_item(self.tree, att)
 
             if att.name.lower().endswith(".eyp"):
@@ -158,19 +163,23 @@ class FileTree(QWidget):
                     first_useful_document = sub_pkg.main_document
 
         if first_useful_document:
-            QTimer.singleShot(100, lambda: self._auto_select_and_open(first_useful_document))
+            QTimer.singleShot(
+                100,
+                self,
+                lambda att=first_useful_document, gen=current_gen: self._auto_select_and_open(att, gen),
+            )
 
-        # Gerçek belge sayısı (sanal öğe hariç)
+        # Gerçek belge sayısı (ana belge mükerrer sayılmaz, sanal öğe hariç)
         real_doc_count = len(filtered_attachments) + (1 if package.main_document else 0)
         self.count_badge.setText(str(real_doc_count))
         self.count_badge.setVisible(real_doc_count > 0)
 
-        # Sanal "Paraf, İmza ve Mühür" bilgi öğesini ince ayırıcıyla ekle (EYP / KEP / EML)
-        if package.package_type in ["eyp", "kep", "eml"]:
+        # Sanal "Paraf, İmza ve Mühür" bilgi öğesini ince ayırıcıyla ekle (EYP / KEP / EML / IMZ)
+        if package.package_type in ["eyp", "kep", "eml", "imz"]:
             self._add_divider_item()
             sig_card = EYPAttachment(
                 name="Paraf, İmza ve Mühür",
-                path=f"__SIGNATURE_CARD___{package.file_path}",
+                path=f"__SIGNATURE_CARD___{id(package)}_{package.file_path}",
                 category="sig_card",
                 is_signed=False,
             )
@@ -181,10 +190,31 @@ class FileTree(QWidget):
 
     def clear_files(self):
         """Dosya ağacını ve mevcut paket referansını temizler."""
+        self._update_generation += 1
         self._current_package = None
         self.tree.clear()
         self.count_badge.setText("0")
         self.count_badge.setVisible(False)
+
+    def refresh_theme(self):
+        """Tema değiştiğinde iç EYP'leri yeniden açmadan yalnızca mevcut satır renklerini günceller."""
+        colors = ThemeManager.instance().colors
+
+        def _refresh_item(item: QTreeWidgetItem):
+            w = self.tree.itemWidget(item, 0)
+            if isinstance(w, FileItemWidget):
+                w.refresh_theme(colors)
+            for i in range(item.childCount()):
+                _refresh_item(item.child(i))
+
+        for i in range(self.tree.topLevelItemCount()):
+            _refresh_item(self.tree.topLevelItem(i))
+
+    def select_attachment(self, attachment: EYPAttachment | None):
+        """Aktif sekmeye karşılık gelen ağaç öğesini vurgular."""
+        target_item = self._find_item_by_attachment(attachment) if attachment else None
+        for i in range(self.tree.topLevelItemCount()):
+            self._update_item_selection(self.tree.topLevelItem(i), target_item)
 
     def _add_divider_item(self):
         """Gerçek belgeler ile sanal bilgi öğesi arasına ince ayırıcı satır ekler."""
@@ -289,13 +319,17 @@ class FileTree(QWidget):
                 for sub_att in sub_package.attachments:
                     if sub_package.main_document and sub_att.path == sub_package.main_document.path:
                         continue
+                    if sub_att.name.lower().endswith(self._TECH_EXTS):
+                        continue
                     self._add_attachment_item(parent_item, sub_att)
                 return sub_package
         except Exception as e:
             print(f"[FileTree] Alt paket açma hatası: {e}")
         return None
 
-    def _auto_select_and_open(self, attachment: EYPAttachment):
+    def _auto_select_and_open(self, attachment: EYPAttachment, expected_gen: int | None = None):
+        if expected_gen is not None and expected_gen != self._update_generation:
+            return
         found_item = self._find_item_by_attachment(attachment)
         if found_item:
             self._on_item_clicked(found_item, 0)
@@ -378,13 +412,15 @@ class FileItemWidget(QFrame):
                 display_name = "Üst Yazı"
 
         colors = ThemeManager.instance().colors
-        name_label = QLabel(display_name)
-        name_label.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold if (is_main or is_virtual) else QFont.Weight.Normal))
-        name_label.setStyleSheet(f"color: {colors['TEXT_MAIN']}; background: transparent;")
-        name_label.setToolTip(attachment.name)
-        text_layout.addWidget(name_label)
+        self._name_label = QLabel(display_name)
+        self._name_label.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold if (is_main or is_virtual) else QFont.Weight.Normal))
+        self._name_label.setStyleSheet(f"color: {colors['TEXT_MAIN']}; background: transparent;")
+        self._name_label.setToolTip(attachment.name)
+        text_layout.addWidget(self._name_label)
 
         # Alt satır: Gerçek dosya boyutu (sanal öğede dosya boyutu gösterilmez!)
+        self._is_virtual = is_virtual
+        self._sub_label = None
         if is_virtual:
             sub_text = subtitle_override
             sub_col = subtitle_color or colors["TEXT_MUTED"]
@@ -393,9 +429,9 @@ class FileItemWidget(QFrame):
             sub_col = colors["TEXT_MUTED"]
 
         if sub_text:
-            sub_label = QLabel(sub_text)
-            sub_label.setStyleSheet(f"color: {sub_col}; font-size: 11px; background: transparent;")
-            text_layout.addWidget(sub_label)
+            self._sub_label = QLabel(sub_text)
+            self._sub_label.setStyleSheet(f"color: {sub_col}; font-size: 11px; background: transparent;")
+            text_layout.addWidget(self._sub_label)
 
         layout.addWidget(text_container, 1)
 
@@ -411,6 +447,14 @@ class FileItemWidget(QFrame):
             layout.addWidget(badge)
 
         self.setToolTip(attachment.name if not is_virtual else f"{attachment.name} — {subtitle_override}")
+
+    def refresh_theme(self, colors: dict):
+        if hasattr(self, "_name_label") and self._name_label:
+            self._name_label.setStyleSheet(f"color: {colors['TEXT_MAIN']}; background: transparent;")
+        if getattr(self, "_sub_label", None) and not self._is_virtual:
+            self._sub_label.setStyleSheet(f"color: {colors['TEXT_MUTED']}; font-size: 11px; background: transparent;")
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def set_selected(self, selected: bool):
         self.setProperty("selected", selected)

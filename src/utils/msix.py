@@ -16,9 +16,7 @@ def is_msix_packaged() -> bool:
     if sys.platform != "win32":
         return False
 
-    if os.environ.get("APPX_PACKAGE_FULL_NAME") or os.environ.get("PACKAGE_FAMILY_NAME"):
-        return True
-
+    # Öncelikle kesin Windows AppModel API sonucunu sorgula
     try:
         import ctypes
 
@@ -33,6 +31,8 @@ def is_msix_packaged() -> bool:
         if rc in (0, ERROR_INSUFFICIENT_BUFFER):
             return True
     except Exception:
-        return False
+        # API çağrısı başarısız olursa ortam değişkenlerine düş
+        if os.environ.get("APPX_PACKAGE_FULL_NAME") or os.environ.get("PACKAGE_FAMILY_NAME"):
+            return True
 
     return False

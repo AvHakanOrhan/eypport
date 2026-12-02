@@ -17,27 +17,43 @@ from PySide6.QtWidgets import (
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
     QGraphicsRectItem, QGraphicsDropShadowEffect,
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser,
-    QDialog, QSlider, QFileDialog, QDoubleSpinBox
 )
 from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer, QUrl, QRectF
 from PySide6.QtGui import (
     QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QBrush, QColor, QPen,
-    QPageLayout, QPageSize, QGuiApplication, QDesktopServices, QTransform
+    QPageLayout, QPageSize, QGuiApplication, QDesktopServices
 )
 from PySide6.QtPrintSupport import QPrinter
 
 from ..core.document_session import DocumentSession
 from ..core.models import EYPAttachment, EYPPackage
 from ..core.pdf_renderer import PDFRenderer
+from ..core.printer import Printer
 from ..utils.lucide_icons import get_icon, get_pixmap
 from ..utils.theme_manager import ThemeManager
 
 try:
     from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWebEngineCore import QWebEngineSettings, QWebEnginePage
+    from PySide6.QtWebEngineCore import QWebEngineSettings, QWebEnginePage, QWebEngineProfile
     WEBENGINE_AVAILABLE = True
 except ImportError:
     WEBENGINE_AVAILABLE = False
+
+
+_OTR_PROFILE = None
+
+
+def get_off_the_record_profile():
+    """Bellek-içi (off-the-record) paylaşımlı QWebEngineProfile döndürür (diske çerez/önbellek yazmaz)."""
+    global _OTR_PROFILE
+    if not WEBENGINE_AVAILABLE:
+        return None
+    if _OTR_PROFILE is None:
+        from PySide6.QtWidgets import QApplication
+        _OTR_PROFILE = QWebEngineProfile(QApplication.instance())
+        _OTR_PROFILE.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        _OTR_PROFILE.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+    return _OTR_PROFILE
 
 
 if WEBENGINE_AVAILABLE:
@@ -60,24 +76,26 @@ if WEBENGINE_AVAILABLE:
             menu.exec(event.globalPos())
 
     class ExternalWebPage(QWebEnginePage):
-        """Linklere tıklandığında sistem tarayıcısında açılmasını sağlayan özel sayfa."""
+        """
+        Güvenli WebEngine sayfası:
+        - Sadece http:// ve https:// link tıklamalarını sistem tarayıcısında açar.
+        - Redirect, form submit ve zararlı şemaları (file://, javascript:, ms-msdt: vb.) engeller.
+        """
         def acceptNavigationRequest(self, url: QUrl, _type: QWebEnginePage.NavigationType, isMainFrame: bool) -> bool:
+            scheme = (url.scheme() or "").lower()
             if _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
-                QDesktopServices.openUrl(url)
+                if scheme in ("http", "https"):
+                    QDesktopServices.openUrl(url)
                 return False
-            return super().acceptNavigationRequest(url, _type, isMainFrame)
 
-        def chooseCustomContextMenu(self, menu, data):
-            """Web sayfasındaki sağ tık menüsünü Türkçeleştirir."""
-            for action in menu.actions():
-                if action.text() == "&Copy": action.setText("Kopyala")
-                elif action.text() == "Select &All": action.setText("Tümünü Seç")
-                elif action.text() == "Save &as...": action.setText("Farklı Kaydet...")
-                elif action.text() == "&Print...": action.setText("Yazdır...")
-                # Gereksiz/İngilizce kalan diğerlerini temizle veya Türkçeleştir
-                elif action.isSeparator(): continue
-                elif action.text() in ["Back", "Forward", "Reload", "Stop"]: 
-                    action.setVisible(False)
+            # Yalnızca setHtml() ilk yüklemesi (NavigationTypeTyped) için data/about/file şemasına izin ver
+            if _type == QWebEnginePage.NavigationType.NavigationTypeTyped and isMainFrame:
+                if scheme in ("data", "about", "file", ""):
+                    return True
+                return False
+
+            # Yönlendirme (redirect), form gönderimi ve diğer tüm navigasyonları engelle
+            return False
 else:
     class TurkishWebView(object):
         pass
@@ -276,112 +294,6 @@ class PDFGraphicsView(QGraphicsView):
         self._page_rect = QRectF()
 
 
-class OverlayDebugDialog(QDialog):
-    """Reference image + HTML snapshot overlay debug tool."""
-
-    def __init__(self, html_snapshot: QPixmap, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Overlay Debug")
-        self.resize(1200, 800)
-        self._html_pixmap = html_snapshot
-        self._ref_pixmap = QPixmap()
-        self._setup_ui()
-        self._apply_transforms()
-
-    def _setup_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(8)
-
-        controls = QHBoxLayout()
-        controls.setSpacing(8)
-        root.addLayout(controls)
-
-        self.btn_load_ref = QPushButton("Referans PNG Aç")
-        self.btn_load_ref.clicked.connect(self._select_reference_image)
-        controls.addWidget(self.btn_load_ref)
-
-        controls.addWidget(QLabel("Opacity"))
-        self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
-        self.opacity_slider.setRange(0, 100)
-        self.opacity_slider.setValue(35)
-        self.opacity_slider.valueChanged.connect(self._apply_transforms)
-        self.opacity_slider.setFixedWidth(150)
-        controls.addWidget(self.opacity_slider)
-
-        controls.addWidget(QLabel("Scale"))
-        self.scale_spin = QDoubleSpinBox()
-        self.scale_spin.setRange(0.5, 2.0)
-        self.scale_spin.setSingleStep(0.01)
-        self.scale_spin.setDecimals(2)
-        self.scale_spin.setValue(1.0)
-        self.scale_spin.valueChanged.connect(self._apply_transforms)
-        controls.addWidget(self.scale_spin)
-
-        controls.addWidget(QLabel("Offset X"))
-        self.offset_x = QSlider(Qt.Orientation.Horizontal)
-        self.offset_x.setRange(-500, 500)
-        self.offset_x.setValue(0)
-        self.offset_x.valueChanged.connect(self._apply_transforms)
-        self.offset_x.setFixedWidth(180)
-        controls.addWidget(self.offset_x)
-
-        controls.addWidget(QLabel("Offset Y"))
-        self.offset_y = QSlider(Qt.Orientation.Horizontal)
-        self.offset_y.setRange(-500, 500)
-        self.offset_y.setValue(0)
-        self.offset_y.valueChanged.connect(self._apply_transforms)
-        self.offset_y.setFixedWidth(180)
-        controls.addWidget(self.offset_y)
-        controls.addStretch()
-
-        self.view = QGraphicsView()
-        self.view.setRenderHints(self.view.renderHints() | QPainter.RenderHint.SmoothPixmapTransform)
-        self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.view.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self.view.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-        root.addWidget(self.view, 1)
-
-        self.scene = QGraphicsScene(self)
-        self.view.setScene(self.scene)
-
-        self.ref_item = QGraphicsPixmapItem()
-        self.html_item = QGraphicsPixmapItem(self._html_pixmap)
-        self.scene.addItem(self.ref_item)
-        self.scene.addItem(self.html_item)
-
-    def _select_reference_image(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Referans Görsel Seç",
-            "",
-            "Image Files (*.png *.jpg *.jpeg *.bmp *.webp)"
-        )
-        if not path:
-            return
-        ref = QPixmap(path)
-        if ref.isNull():
-            return
-        self._ref_pixmap = ref
-        self.ref_item.setPixmap(self._ref_pixmap)
-        self.scene.setSceneRect(self.scene.itemsBoundingRect())
-        self._apply_transforms()
-        self.view.fitInView(self.scene.itemsBoundingRect(), Qt.AspectRatioMode.KeepAspectRatio)
-
-    def _apply_transforms(self):
-        alpha = max(0.0, min(1.0, self.opacity_slider.value() / 100.0))
-        self.html_item.setOpacity(alpha)
-
-        scale = self.scale_spin.value()
-        tx = self.offset_x.value()
-        ty = self.offset_y.value()
-        t = QTransform()
-        t.translate(tx, ty)
-        t.scale(scale, scale)
-        self.html_item.setTransform(t)
-        self.scene.setSceneRect(self.scene.itemsBoundingRect())
-
-
 class DocumentTab(QWidget):
     """Tek bir belge sekmesi — belge görünümü + kompakt sağ işlem çubuğu."""
     
@@ -397,15 +309,17 @@ class DocumentTab(QWidget):
         self._pdf_print_finished_callback = None
         self._web_ready = False
         self._pending_web_print = None
+        self._active_temp_pdf: Optional[str] = None
+        self._print_in_progress = False
         # EML Dosyaları (.eml veya Ekli İletiler) - _setup_ui() ÖNCESİNDE kategoriyi belirle
         if not self.session.is_sig_card and (self.session.category == 'eml' or self.session.file_path.lower().endswith('.eml')):
             from html import escape as html_escape
+            from ..core.kep_parser import _sanitize_eml_html
             try:
                 import email
                 from email import policy
                 with open(self.session.file_path, 'rb') as f:
                     msg = email.message_from_binary_file(f, policy=policy.default)
-                # Header bilgilerini çek ve HTML escape uygula
                 from_str = html_escape(str(msg.get('from', 'Belirsiz')))
                 to_str = html_escape(str(msg.get('to', 'Belirsiz')))
                 subj_str = html_escape(str(msg.get('subject', 'Konu Yok')))
@@ -432,6 +346,8 @@ class DocumentTab(QWidget):
                     content = body.get_content()
                     if body.get_content_type() == 'text/plain':
                         content = f"<pre style='font-family:inherit; white-space: pre-wrap;'>{html_escape(content)}</pre>"
+                    else:
+                        content = _sanitize_eml_html(content)
                     self.session._text_content = header_html + content
                 else:
                     self.session.category = 'html'
@@ -476,29 +392,26 @@ class DocumentTab(QWidget):
             if self.session.is_html or self.session.is_udf or self.session.is_signature or self.session.is_sig_card or (self.session.is_xml and self.session.is_dava_xml):
                 if WEBENGINE_AVAILABLE:
                     self.web_view = TurkishWebView()
-                    self.web_view.setPage(ExternalWebPage(self.web_view))
+                    otr_profile = get_off_the_record_profile()
+                    self._web_page = ExternalWebPage(otr_profile, self.web_view) if otr_profile else ExternalWebPage(self.web_view)
+                    self.web_view.setPage(self._web_page)
                     self.web_view.loadStarted.connect(self._on_web_load_started)
                     self.web_view.loadFinished.connect(self._on_web_load_finished)
-                    
-                    # Modern tarayıcı User-Agent ve WebEngine ayarları
-                    profile = self.web_view.page().profile()
-                    profile.setHttpUserAgent(
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    )
 
-                    # Yerel içerikten dış HTTPS resimlerine / kaynaklarına erişimi aç
+                    # Güvenlik sıkılaştırması:
+                    # - Dış kaynak/izleme pikseli (RemoteUrls) ve Plugins daima KAPALI
+                    # - Güvenilmeyen HTML/EML belgelerinde JavaScript KAPALI; yalnızca dahili güvenilir
+                    #   UDF sayfalama ve İmza Kartı kopyalama için JS etkin (yerel dosya erişimi kapalı)
+                    is_trusted_internal = bool(self.session.is_udf or self.session.is_sig_card)
                     settings = self.web_view.settings()
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, not is_trusted_internal and self.session.is_html)
                     settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, True)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-                    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, is_trusted_internal)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
                     settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
-                    
-                    # Sağ tık menüsü Türkçeleştirme için sinyal/event bağlantısı
+
                     self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
-                    
                     self.doc_layout.addWidget(self.web_view)
                 else:
                     # QtWebEngine yoksa QTextBrowser'a düş.
@@ -566,8 +479,8 @@ class DocumentTab(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             return btn
 
-        # 1. Yazdır (yazdırılabilir belge türlerinde)
-        if self.session.is_visual or self.session.is_html or self.session.is_text or self.session.is_xml or self.session.is_udf or self.session.is_sig_card:
+        # 1. Yazdır (yazdırılabilir belge türlerinde — bağımsız imza dosyası dahil)
+        if self.session.is_visual or self.session.is_html or self.session.is_text or self.session.is_xml or self.session.is_udf or self.session.is_sig_card or self.session.is_signature:
             self._print_btn = _make_action_btn("printer", "Yazdır (Ctrl+P)", "ACCENT")
             if main_win:
                 self._print_btn.clicked.connect(main_win._print_current)
@@ -645,15 +558,27 @@ class DocumentTab(QWidget):
         try:
             html = self.session.get_udf_html()
             from PySide6.QtWidgets import QApplication
-            QApplication.clipboard().setText(html)
-            
-            # Status bar'a mesaj gönder
+            clipboard = QApplication.clipboard()
+            if not clipboard:
+                raise RuntimeError("Sistem panosuna erişilemedi.")
+            clipboard.setText(html)
+
+            from .toast_notification import show_success_toast
+            show_success_toast(self, "HTML içeriği panoya kopyalandı.")
+
+            # Status bar'a kalıcı doğrulama durumunu bozmadan geçici bilgi göster
             main_win = next((w for w in QApplication.topLevelWidgets() if hasattr(w, 'status_bar')), None)
             if main_win and main_win.status_bar:
-                main_win.status_bar.set_signature_status("HTML içeriği panoya kopyalandı.", True)
+                main_win.status_bar.show_temp_message("HTML içeriği panoya kopyalandı.")
         except Exception as e:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.critical(self, "Hata", f"HTML kopyalanamadı: {str(e)}")
+            from .app_dialog import AppDialog
+            AppDialog.error(
+                self,
+                "Kopyalama Hatası",
+                "HTML içeriği panoya kopyalanamadı.",
+                "Pano erişimi sırasında bir hata oluştu.",
+                details=str(e),
+            )
     
     def _show_custom_context_menu(self, pos):
         """Metin alanları için Türkçe sağ tık menüsü."""
@@ -689,7 +614,7 @@ class DocumentTab(QWidget):
         try:
             import re
             if "<body" in html_text.lower():
-                return re.sub(r'(<body[^>]*>)', r'\1\n' + banner, html_text, count=1, flags=re.IGNORECASE)
+                return re.sub(r'(<body[^>]*>)', lambda m: m.group(1) + '\n' + banner, html_text, count=1, flags=re.IGNORECASE)
         except Exception:
             pass
         return banner + html_text
@@ -699,7 +624,8 @@ class DocumentTab(QWidget):
         if self.session.is_visual:
             self._render_current_page()
         elif self.session.is_html:
-            html_text = self.session.get_text_content()
+            from ..core.kep_parser import _sanitize_eml_html
+            html_text = _sanitize_eml_html(self.session.get_text_content())
             
             # Print (Yazdırma) işlemi için Metadata Başlığını HTML'ye enjekte et
             if self.package and self.package.metadata:
@@ -741,7 +667,13 @@ class DocumentTab(QWidget):
                 
                 import re
                 if "<body" in html_text.lower():
-                    html_text = re.sub(r'(<body[^>]*>)', r'\1\n' + header_html, html_text, count=1, flags=re.IGNORECASE)
+                    html_text = re.sub(
+                        r'(<body[^>]*>)',
+                        lambda m: m.group(1) + '\n' + header_html,
+                        html_text,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
                 else:
                     html_text = header_html + html_text
                     
@@ -792,15 +724,21 @@ class DocumentTab(QWidget):
         self._web_ready = False
 
     def _on_web_load_finished(self, ok: bool):
-        """WebEngine hazır olduğunda bekleyen yazdırmayı çalıştırır."""
+        """WebEngine hazır olduğunda bekleyen yazdırmayı çalıştırır; başarısızsa bildirir."""
         self._web_ready = ok
-        if ok and self._pending_web_print:
+        if self._pending_web_print:
             printer, finished_callback = self._pending_web_print
             self._pending_web_print = None
-            self.print_document(printer, finished_callback)
-            
+            if ok:
+                self.print_document(printer, finished_callback)
+            elif finished_callback:
+                finished_callback(False)
+
     def print_document(self, printer, finished_callback=None):
         """Aktif sekmeyi HTML/Metin bağlamında yazdırır."""
+        if self._print_in_progress:
+            return False
+
         if hasattr(self, 'web_view') and self.web_view:
             if not self._web_ready:
                 self._pending_web_print = (printer, finished_callback)
@@ -811,21 +749,30 @@ class DocumentTab(QWidget):
                 output_format = printer.outputFormat()
             except (AttributeError, RuntimeError):
                 output_format = None
+            page_layout = self._web_pdf_page_layout(printer)
             if output_file and (
                 str(output_format).endswith("PdfFormat")
                 or output_file.lower().endswith(".pdf")
             ):
-                self._print_web_to_pdf(output_file, finished_callback)
+                self._print_web_to_pdf(output_file, page_layout, finished_callback)
                 return True
-            self._print_web_via_pdf(printer, finished_callback)
+            self._print_web_via_pdf(printer, page_layout, finished_callback)
             return True
         elif hasattr(self, 'text_view') and self.text_view:
-            self.text_view.print_(printer)
+            ok = False
+            try:
+                self.text_view.print_(printer)
+                ok = True
+            except Exception as e:
+                print(f"[ViewerPanel] Metin yazdırma hatası: {e}")
+            if finished_callback:
+                finished_callback(ok)
             return True
         return False
 
-    def _print_web_to_pdf(self, output_file: str, finished_callback=None):
+    def _print_web_to_pdf(self, output_file: str, page_layout: QPageLayout, finished_callback=None):
         """PDF dosyasına yazdırma seçildiyse WebEngine'in doğrudan PDF yolunu kullanır."""
+        self._print_in_progress = True
         if self._pdf_print_finished_callback is not None:
             try:
                 self.web_view.page().pdfPrintingFinished.disconnect(self._pdf_print_finished_callback)
@@ -838,17 +785,20 @@ class DocumentTab(QWidget):
             except (TypeError, RuntimeError):
                 pass
             self._pdf_print_finished_callback = None
+            self._print_in_progress = False
             if finished_callback:
                 finished_callback(ok)
 
         self._pdf_print_finished_callback = _on_pdf_print_finished
         self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
-        self.web_view.page().printToPdf(output_file, self._web_pdf_page_layout())
+        self.web_view.page().printToPdf(output_file, page_layout)
 
-    def _print_web_via_pdf(self, printer, finished_callback=None):
+    def _print_web_via_pdf(self, printer, page_layout: QPageLayout, finished_callback=None):
         """WebEngine içeriğini önce geçici PDF'ye, sonra seçili yazıcıya gönderir."""
+        self._print_in_progress = True
         fd, temp_pdf = tempfile.mkstemp(prefix="eyp_bak_print_", suffix=".pdf")
         os.close(fd)
+        self._active_temp_pdf = temp_pdf
 
         if self._pdf_print_finished_callback is not None:
             try:
@@ -862,12 +812,14 @@ class DocumentTab(QWidget):
             except (TypeError, RuntimeError):
                 pass
             self._pdf_print_finished_callback = None
+            self._print_in_progress = False
 
             print_ok = False
             try:
                 if ok:
                     print_ok = self._print_pdf_file_to_printer(path or temp_pdf, printer)
             finally:
+                self._active_temp_pdf = None
                 try:
                     os.remove(temp_pdf)
                 except OSError:
@@ -877,10 +829,20 @@ class DocumentTab(QWidget):
 
         self._pdf_print_finished_callback = _on_pdf_print_finished
         self.web_view.page().pdfPrintingFinished.connect(_on_pdf_print_finished)
-        self.web_view.page().printToPdf(temp_pdf, self._web_pdf_page_layout())
+        self.web_view.page().printToPdf(temp_pdf, page_layout)
 
-    def _web_pdf_page_layout(self) -> QPageLayout:
-        """A4 full-page layout for WebEngine HTML/UDF print output."""
+    def _web_pdf_page_layout(self, printer=None) -> QPageLayout:
+        """Yazdırma diyaloğundaki kağıt boyutu/yönlendirme/kenar boşluğunu korur (UDF'de tam sayfa)."""
+        if printer is not None:
+            try:
+                base_layout = QPageLayout(printer.pageLayout())
+                if self.session.is_udf:
+                    base_layout.setMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
+                    base_layout.setMode(QPageLayout.Mode.FullPageMode)
+                return base_layout
+            except Exception:
+                pass
+
         layout = QPageLayout(
             QPageSize(QPageSize.PageSizeId.A4),
             QPageLayout.Orientation.Portrait,
@@ -891,11 +853,15 @@ class DocumentTab(QWidget):
         return layout
 
     def _print_pdf_file_to_printer(self, pdf_path: str, printer) -> bool:
-        """PDF dosyasını pixmap sayfalara çevirip seçili QPrinter'a basar."""
+        """PDF dosyasını sayfa aralığı ve HiDPI desteğiyle seçili QPrinter'a basar."""
         renderer = PDFRenderer()
         try:
             page_count = renderer.open(pdf_path)
             if page_count <= 0:
+                return False
+
+            indices = Printer._selected_page_indices(printer, page_count)
+            if not indices:
                 return False
 
             painter = QPainter()
@@ -904,24 +870,16 @@ class DocumentTab(QWidget):
 
             try:
                 page_rect = printer.pageRect(QPrinter.Unit.DevicePixel)
-                for page_index in range(page_count):
-                    if page_index > 0:
-                        printer.newPage()
-
-                    pixmap = renderer.render_page(page_index, dpi=200)
-                    if not pixmap:
+                printed_any = False
+                for page_index in indices:
+                    pixmap = renderer.render_page(page_index, dpi=200, for_print=True)
+                    if not pixmap or pixmap.isNull():
                         continue
-
-                    scaled = pixmap.scaled(
-                        int(page_rect.width()),
-                        int(page_rect.height()),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                    x = (page_rect.width() - scaled.width()) / 2
-                    y = (page_rect.height() - scaled.height()) / 2
-                    painter.drawPixmap(int(x), int(y), scaled)
-                return True
+                    if printed_any:
+                        printer.newPage()
+                    if Printer._draw_pixmap_fit(painter, pixmap, page_rect):
+                        printed_any = True
+                return printed_any
             finally:
                 if painter.isActive():
                     painter.end()
@@ -1026,24 +984,23 @@ class DocumentTab(QWidget):
         try:
             os.startfile(self.session.file_path)
         except Exception as e:
-            print(f"[ViewerPanel] Harici açma hatası: {e}")
+            from .app_dialog import AppDialog
+            AppDialog.error(
+                self,
+                "Harici Uygulama Hatası",
+                "Dosya harici uygulamada açılamadı.",
+                "İlgili dosya türü için varsayılan uygulama başlatılamadı.",
+                details=str(e),
+            )
 
     def _copy_source_path(self):
         """Aktif dosyanın tam yolunu panoya kopyalar."""
         clipboard = QGuiApplication.clipboard()
-        if clipboard:
+        if clipboard and self.session.file_path:
             clipboard.setText(self.session.file_path)
+            from .toast_notification import show_success_toast
+            show_success_toast(self, "Dosya yolu panoya kopyalandı.")
 
-    def _open_overlay_debug(self):
-        """Open overlay dialog to compare HTML render with reference image."""
-        if not hasattr(self, 'web_view') or not self.web_view:
-            return
-        html_snapshot = self.web_view.grab()
-        if html_snapshot.isNull():
-            return
-        dialog = OverlayDebugDialog(html_snapshot, self)
-        dialog.exec()
-    
     def set_zoom(self, percent: int):
         """Zoom seviyesini ayarlar."""
         try:
@@ -1052,26 +1009,25 @@ class DocumentTab(QWidget):
             percent = 100
         percent = max(10, min(500, percent))
 
-        if hasattr(self, 'pdf_view'):
+        if hasattr(self, 'pdf_view') and self.pdf_view:
             self.pdf_view.set_zoom(percent)
         elif hasattr(self, 'web_view') and self.web_view:
             self.web_view.setZoomFactor(max(0.25, percent / 100.0))
-        elif hasattr(self, 'text_view'):
-            # Text zoom (font size bazlı)
+        elif hasattr(self, 'text_view') and self.text_view:
             font = self.text_view.font()
             size = max(6, int(round(10 * (percent / 100.0))))
             if size > 0:
                 font.setPointSize(size)
             self.text_view.setFont(font)
-    
+
     def fit_to_screen(self):
         """Aktif belgeyi ekrana / %100 görünümüne sığdırır."""
-        if hasattr(self, "pdf_view"):
+        if hasattr(self, "pdf_view") and self.pdf_view:
             self.pdf_view.fit_to_width()
         elif hasattr(self, "web_view") and self.web_view:
             self.web_view.setZoomFactor(1.0)
             self.zoom_changed.emit(100)
-        elif hasattr(self, "text_view"):
+        elif hasattr(self, "text_view") and self.text_view:
             font = self.text_view.font()
             font.setPointSize(10)
             self.text_view.setFont(font)
@@ -1102,10 +1058,66 @@ class DocumentTab(QWidget):
             elif hasattr(self, "text_view") and self.text_view:
                 self.text_view.setHtml(self.session.get_signature_card_html())
 
+    def get_zoom_percent(self) -> int:
+        """Sekmenin aktif yakınlaştırma yüzdesini döndürür."""
+        if hasattr(self, 'pdf_view') and self.pdf_view:
+            return max(10, min(500, int(round(self.pdf_view._zoom_factor * 100))))
+        if hasattr(self, 'web_view') and self.web_view:
+            return max(25, min(500, int(round(self.web_view.zoomFactor() * 100))))
+        if hasattr(self, 'text_view') and self.text_view:
+            pt = self.text_view.font().pointSize()
+            if pt > 0:
+                return max(10, min(500, int(round((pt / 10.0) * 100))))
+        return 100
+
     def cleanup(self):
-        """Kaynakları temizler."""
-        if hasattr(self, 'pdf_view'):
+        """Kaynakları ve Chromium WebEngine sürecini eksiksiz temizler."""
+        self._pending_web_print = None
+        self._print_in_progress = False
+        if self._active_temp_pdf:
+            try:
+                os.remove(self._active_temp_pdf)
+            except OSError:
+                pass
+            self._active_temp_pdf = None
+
+        if hasattr(self, 'pdf_view') and self.pdf_view:
             self.pdf_view.clear_view()
+
+        if hasattr(self, 'web_view') and self.web_view:
+            wv = self.web_view
+            self.web_view = None
+            try:
+                wv.loadStarted.disconnect(self._on_web_load_started)
+            except (TypeError, RuntimeError):
+                pass
+            try:
+                wv.loadFinished.disconnect(self._on_web_load_finished)
+            except (TypeError, RuntimeError):
+                pass
+            page = getattr(self, "_web_page", None) or wv.page()
+            if page is not None and self._pdf_print_finished_callback is not None:
+                try:
+                    page.pdfPrintingFinished.disconnect(self._pdf_print_finished_callback)
+                except (TypeError, RuntimeError):
+                    pass
+                self._pdf_print_finished_callback = None
+            try:
+                wv.stop()
+                wv.setHtml("")
+            except Exception:
+                pass
+            if page is not None:
+                try:
+                    page.deleteLater()
+                except Exception:
+                    pass
+                self._web_page = None
+            try:
+                wv.deleteLater()
+            except Exception:
+                pass
+
         self.session.close()
 
 
@@ -1115,6 +1127,7 @@ class ViewerPanel(QWidget):
     zoom_changed = Signal(int)
     tab_count_changed = Signal(int)
     package_focus_changed = Signal(object)   # EYPPackage
+    active_attachment_changed = Signal(object)  # EYPAttachment | None
     tab_added = Signal(str, str, str)        # title, tooltip, icon_name
     tab_removed = Signal(int)                # index
     current_tab_changed = Signal(int)        # index
@@ -1183,18 +1196,19 @@ class ViewerPanel(QWidget):
     
     def open_document(self, attachment: EYPAttachment, package: EYPPackage) -> int:
         """
-        Belgeyi yeni sekmede açar veya zaten açıksa öne getirir.
+        Belgeyi yeni sekmede açar veya aynı pakette zaten açıksa öne getirir.
         """
         for tab_idx in range(self.tab_widget.count()):
             tab = self.tab_widget.widget(tab_idx)
-            if isinstance(tab, DocumentTab) and tab.session.file_path == attachment.path:
+            if isinstance(tab, DocumentTab) and tab.session.file_path == attachment.path and tab.package is package:
                 self.tab_widget.setCurrentIndex(tab_idx)
                 self.current_tab_changed.emit(tab_idx)
+                self.refresh_current_tab_state()
                 return tab_idx
         
         session = DocumentSession(attachment, package)
         doc_tab = DocumentTab(session, package=package)
-        doc_tab.zoom_changed.connect(self.zoom_changed.emit)
+        doc_tab.zoom_changed.connect(self._on_doc_zoom_changed)
         doc_tab.page_changed.connect(self._on_doc_page_changed)
         doc_tab.close_all_requested.connect(self.close_all_tabs)
         
@@ -1204,8 +1218,13 @@ class ViewerPanel(QWidget):
 
         self.tab_widget.setCurrentIndex(tab_index)
         self.tab_count_changed.emit(self.tab_widget.count())
-        self._emit_page_info_for_tab(doc_tab)
+        self.refresh_current_tab_state()
         return tab_index
+
+    def _on_doc_zoom_changed(self, percent: int):
+        """Yalnızca aktif sekmenin zoom sinyallerini durum çubuğuna iletir."""
+        if self.sender() is self.tab_widget.currentWidget():
+            self.zoom_changed.emit(percent)
 
     def _on_doc_page_changed(self, current_page: int, total_pages: int, visible: bool):
         if self.sender() is self.tab_widget.currentWidget():
@@ -1217,9 +1236,21 @@ class ViewerPanel(QWidget):
         else:
             self.page_info_changed.emit(0, 0, False)
 
+    def refresh_current_tab_state(self):
+        """Aktif sekmenin sayfa, zoom ve dosya ağacı seçim durumlarını yeniden yayınlar."""
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            self._emit_page_info_for_tab(tab)
+            self.zoom_changed.emit(tab.get_zoom_percent())
+            self.active_attachment_changed.emit(tab.session.attachment)
+        else:
+            self.page_info_changed.emit(0, 0, False)
+            self.active_attachment_changed.emit(None)
+
     def select_tab(self, index: int):
         if 0 <= index < self.tab_widget.count():
             self.tab_widget.setCurrentIndex(index)
+            self.refresh_current_tab_state()
 
     def move_tab(self, from_index: int, to_index: int):
         """Üst sekme çubuğunda sürükleme sonrası iç sekme sırasını eşler."""
@@ -1229,14 +1260,15 @@ class ViewerPanel(QWidget):
             self.tab_widget.tabBar().moveTab(from_index, to_index)
     
     def _close_tab(self, index: int):
-        """Sekmeyi kapatır."""
+        """Sekmeyi kapatır ve widget belleğini serbest bırakır."""
         if not (0 <= index < self.tab_widget.count()):
             return
         tab = self.tab_widget.widget(index)
+        self.tab_widget.removeTab(index)
         if isinstance(tab, DocumentTab):
             tab.cleanup()
-        
-        self.tab_widget.removeTab(index)
+        if tab is not None:
+            tab.deleteLater()
         self.tab_removed.emit(index)
         self.tab_count_changed.emit(self.tab_widget.count())
     
@@ -1248,11 +1280,12 @@ class ViewerPanel(QWidget):
             if tab.package:
                 self.package_focus_changed.emit(tab.package)
             self._emit_page_info_for_tab(tab)
-            if hasattr(tab, 'pdf_view'):
-                tab.pdf_view._emit_zoom()
+            self.zoom_changed.emit(tab.get_zoom_percent())
+            self.active_attachment_changed.emit(tab.session.attachment)
         else:
             self.package_focus_changed.emit(None)
             self.page_info_changed.emit(0, 0, False)
+            self.active_attachment_changed.emit(None)
 
     def go_first_page(self):
         tab = self.tab_widget.currentWidget()
@@ -1280,19 +1313,18 @@ class ViewerPanel(QWidget):
             return
 
         if confirm:
-            from PySide6.QtWidgets import QMessageBox
-            msg_box = QMessageBox(self)
-            msg_box.setWindowTitle("Tümünü Kapat")
-            msg_box.setText("Tüm açık sekmeleri kapatmak istediğinize emin misiniz?")
-            msg_box.setIcon(QMessageBox.Icon.Question)
-
-            # Butonları Türkçeleştirme
-            yes_button = msg_box.addButton("Evet", QMessageBox.ButtonRole.YesRole)
-            no_button = msg_box.addButton("Hayır", QMessageBox.ButtonRole.NoRole)
-            msg_box.setDefaultButton(no_button)
-
-            msg_box.exec()
-            if msg_box.clickedButton() != yes_button:
+            from .app_dialog import AppDialog
+            confirmed = AppDialog.confirm(
+                self,
+                title="Tümünü Kapat",
+                message="Tüm sekmeler kapatılsın mı?",
+                description="Açık olan tüm belge sekmeleri kapatılacaktır.",
+                confirm_label="Tümünü Kapat",
+                cancel_label="Vazgeç",
+                default_to_cancel=True,
+                kind="confirm",
+            )
+            if not confirmed:
                 return
 
         while self.tab_widget.count() > 0:

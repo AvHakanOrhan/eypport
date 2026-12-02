@@ -56,19 +56,21 @@ class PDFRenderer:
         
         self.close()
         
+        doc = pdfium.PdfDocument(pdf_path)
+        self._document = doc
         self._file_path = pdf_path
-        self._document = pdfium.PdfDocument(pdf_path)
-        self._page_count = len(self._document)
+        self._page_count = len(doc)
         
         return self._page_count
     
-    def render_page(self, page_index: int, dpi: int = 192) -> Optional[QPixmap]:
+    def render_page(self, page_index: int, dpi: int = 192, for_print: bool = False) -> Optional[QPixmap]:
         """
         Belirtilen sayfayı QPixmap olarak render eder.
         
         Args:
             page_index: Sayfa indeksi (0 tabanlı)
             dpi: Render çözünürlüğü (varsayılan 192 DPI = 96 DPI @ 2x HiDPI)
+            for_print: True ise devicePixelRatio 1.0 bırakılır (yazdırma ölçeklemesi için)
             
         Returns:
             QPixmap veya None
@@ -78,13 +80,19 @@ class PDFRenderer:
         
         if page_index < 0 or page_index >= self._page_count:
             return None
+
+        if not isinstance(dpi, (int, float)) or dpi <= 0:
+            dpi = 192
+        dpi = int(max(36, min(600, dpi)))
         
-        # Önbellekte var mı?
-        cache_key = (self._file_path, page_index, dpi)
+        # Önbellekte var mı? (for_print ayrı tutulur ki DPR çakışmasın)
+        cache_key = (self._file_path, page_index, dpi if not for_print else -dpi)
         if cache_key in self._cache:
             self._cache.move_to_end(cache_key)
             return self._cache[cache_key]
         
+        page = None
+        bitmap = None
         try:
             # Sayfayı yüksek keskinlikte anti-aliased render et
             page = self._document[page_index]
@@ -103,20 +111,32 @@ class PDFRenderer:
             
             # PIL → QPixmap dönüşümü
             pixmap = self._pil_to_qpixmap(pil_image)
-            # 192 DPI (= 2x @ 96 DPI) render edildiğinde mantıksal A4 boyutunu koru (HiDPI keskinlik)
-            if dpi >= 192:
+            # 192 DPI (= 2x @ 96 DPI) render edildiğinde ekranda mantıksal A4 boyutunu koru
+            if not for_print and dpi >= 192:
                 pixmap.setDevicePixelRatio(dpi / 96.0)
             
-            # Önbelleğe ekle
-            self._cache[cache_key] = pixmap
-            if len(self._cache) > self.MAX_CACHE:
-                self._cache.popitem(last=False)
+            # Önbelleğe ekle (yazdırma amaçlı büyük pixmap'leri önbelleğe doldurma)
+            if not for_print:
+                self._cache[cache_key] = pixmap
+                if len(self._cache) > self.MAX_CACHE:
+                    self._cache.popitem(last=False)
             
             return pixmap
             
         except Exception as e:
             print(f"[PDFRenderer] Sayfa render hatası (sayfa {page_index}): {e}")
             return None
+        finally:
+            if bitmap is not None:
+                try:
+                    bitmap.close()
+                except Exception:
+                    pass
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:
+                    pass
     
     def get_page_size(self, page_index: int) -> tuple[float, float]:
         """Sayfa boyutlarını (genişlik, yükseklik) punto cinsinden döndürür."""
@@ -124,13 +144,22 @@ class PDFRenderer:
             return (0, 0)
         
         page = self._document[page_index]
-        return (page.get_width(), page.get_height())
+        try:
+            return (page.get_width(), page.get_height())
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
     
     def close(self):
         """PDF dosyasını kapatır."""
         old_path = self._file_path
         if self._document:
-            self._document.close()
+            try:
+                self._document.close()
+            except Exception:
+                pass
             self._document = None
         self._page_count = 0
         self._file_path = ""
@@ -139,6 +168,18 @@ class PDFRenderer:
             keys_to_remove = [k for k in self._cache if k[0] == old_path]
             for key in keys_to_remove:
                 del self._cache[key]
+
+    def __enter__(self) -> 'PDFRenderer':
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
     
     def clear_cache(self):
         """Tüm önbelleği temizler."""

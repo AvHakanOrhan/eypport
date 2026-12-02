@@ -1,6 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
-  <Identity Name="Av.HakanOrhan.EYPPort" Publisher="CN=DAFA5B4C-52C0-442C-B391-091CE74AB60F" Version="1.0.6.0" ProcessorArchitecture="x64" />
+  <Identity Name="Av.HakanOrhan.EYPPort" Publisher="CN=DAFA5B4C-52C0-442C-B391-091CE74AB60F" Version="1.0.7.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>EYP Port</DisplayName>
     <PublisherDisplayName>Av.Hakan Orhan</PublisherDisplayName>

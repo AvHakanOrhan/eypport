@@ -34,12 +34,22 @@ def _configure_qt_runtime_paths():
 
 _configure_qt_runtime_paths()
 
-# MSIX / Birlikte Aç / Çift Tıklama: CWD değişmeden önce dosya yolunu sabitle
-if len(sys.argv) > 1:
-    try:
-        sys.argv[1] = os.path.abspath(sys.argv[1])
-    except Exception:
-        pass
+# MSIX / Birlikte Aç / Çift Tıklama: CWD değişmeden önce uygulama ve dosya yollarını sabitle
+try:
+    if getattr(sys, "frozen", False):
+        os.environ["EYPPORT_LAUNCH_PATH"] = os.path.abspath(sys.executable)
+    elif sys.argv and sys.argv[0]:
+        os.environ["EYPPORT_LAUNCH_PATH"] = os.path.abspath(sys.argv[0])
+except Exception:
+    pass
+
+for _idx in range(1, len(sys.argv)):
+    _arg = sys.argv[_idx]
+    if _arg and not _arg.startswith("-"):
+        try:
+            sys.argv[_idx] = os.path.abspath(_arg)
+        except Exception:
+            pass
 
 try:
     os.chdir(tempfile.gettempdir())
@@ -55,7 +65,11 @@ def _install_qt_message_filter():
         # Qt occasionally emits this warning on Windows even when app fonts are valid.
         if mode == QtMsgType.QtWarningMsg and "QFont::setPointSize: Point size <= 0" in message:
             return
-        print(message, file=sys.stderr)
+        if sys.stderr is not None:
+            try:
+                print(message, file=sys.stderr)
+            except Exception:
+                pass
 
     qInstallMessageHandler(_handler)
 
@@ -119,16 +133,9 @@ def main():
     # ── QApplication oluştur ──
     app = QApplication(sys.argv)
     app.setApplicationName("EypPort")
-    app.setApplicationVersion("1.0.6.0")
+    app.setApplicationVersion("1.0.7.0")
     app.setOrganizationName("EypPort")
     _install_qt_message_filter()
-
-    # ── WebEngine Ön-Yükleme (UDF açılış hızını artırmak için) ──
-    try:
-        from PySide6.QtWebEngineCore import QWebEngineProfile
-        _ = QWebEngineProfile.defaultProfile()
-    except Exception:
-        pass
 
     # ── Varsayılan font ve ikon (Global) ──
     from PySide6.QtGui import QFont, QIcon
@@ -146,7 +153,7 @@ def main():
     # ── Loglama başlat ──
     from src.utils.file_utils import setup_logging, is_udf_like_zip
     logger = setup_logging()
-    APP_TITLE = "EypPort v1.0.6"
+    APP_TITLE = "EypPort v1.0.7"
     logger.info(f"{APP_TITLE} başlatılıyor...")
 
     # ── Ana pencere ──
@@ -156,21 +163,20 @@ def main():
     window.show()
 
     # ── CLI argüman: dosya ile açma (Çift Tıklama / Birlikte Aç) ──
-    if len(sys.argv) > 1:
-        file_path = sys.argv[1]
-        if os.path.exists(file_path) and (
-            file_path.lower().endswith(".eyp")
-            or file_path.lower().endswith(".eml")
-            or file_path.lower().endswith(".zip")
-            or file_path.lower().endswith(".imz")
-            or file_path.lower().endswith(".udf")
-        ):
+    cli_files = [
+        arg for arg in sys.argv[1:]
+        if arg and not arg.startswith("-") and os.path.isfile(arg) and (
+            arg.lower().endswith((".eyp", ".eml", ".zip", ".imz", ".udf"))
+        )
+    ]
+    if cli_files:
+        from PySide6.QtCore import QTimer
+        for idx, file_path in enumerate(cli_files):
             logger.info(f"CLI ile dosya açılıyor: {file_path}")
-            from PySide6.QtCore import QTimer
             if is_udf_like_zip(file_path):
-                QTimer.singleShot(100, lambda: window._open_udf_file(file_path))
+                QTimer.singleShot(100 + idx * 50, window, lambda p=file_path: window._open_udf_file(p))
             else:
-                QTimer.singleShot(100, lambda: window._open_package(file_path))
+                QTimer.singleShot(100 + idx * 50, window, lambda p=file_path: window._open_package(p))
 
     logger.info("Uygulama hazır.")
 

@@ -13,7 +13,7 @@ import sys
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget,
     QLabel, QPushButton, QCheckBox, QTextBrowser,
-    QWidget, QFrame, QMessageBox, QApplication, QScrollArea
+    QWidget, QFrame, QApplication, QScrollArea
 )
 from PySide6.QtCore import Qt, QSize, QUrl, QRectF, QTimer
 from PySide6.QtGui import (
@@ -24,6 +24,8 @@ from ..utils.lucide_icons import get_icon
 from ..utils.paths import assets_dir, bundle_root
 from ..utils.msix import is_msix_packaged
 from ..utils.theme_manager import ThemeManager
+from .app_dialog import AppDialog, DialogAction
+from .toast_notification import show_success_toast
 
 
 class ToggleSwitch(QCheckBox):
@@ -375,10 +377,11 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(self._make_divider())
 
-        # İki sütunlu bilgi satırları (Sürüm, Web Sitesi, Desteklenen Biçimler)
-        app_ver = (QApplication.applicationVersion() or "1.0.6").strip()
+        # İki sütunlu bilgi satırları (Sürüm, Yazılım, Web Sitesi, Desteklenen Biçimler)
+        app_ver = (QApplication.applicationVersion() or "1.0.7").strip()
         info_rows = [
             ("Sürüm", app_ver, False),
+            ("Yazılım", "Av. Hakan Orhan", False),
             ("Web Sitesi", "www.baroport.com", True),
             ("Desteklenen Biçimler", ".eyp, .eml, .udf, .imz, .zip", False),
         ]
@@ -577,25 +580,36 @@ class SettingsDialog(QDialog):
         try:
             os.startfile("ms-settings:defaultapps")
         except Exception as e:
-            QMessageBox.warning(self, "Hata", f"Windows ayarları açılamadı: {e}")
+            AppDialog.error(
+                self,
+                "Windows Ayarları",
+                "Windows ayarları açılamadı.",
+                "Varsayılan uygulama ayarları sayfası başlatılamadı.",
+                details=str(e),
+            )
 
     def _show_default_apps_howto(self):
         """Microsoft Store sürümü için varsayılan uygulama ayarlama rehberi."""
-        text = (
+        description = (
             "Microsoft Store sürümünde dosya ilişkilendirmeleri uygulama içinden otomatik yapılamaz.\n\n"
-            "1) Bir .eyp / .eml / .imz dosyasına sağ tıklayın\n"
-            "2) Birlikte aç > Başka bir uygulama seç yolunu izleyin\n"
-            "3) EYP Port uygulamasını seçin ve 'Her zaman' seçeneğini işaretleyin\n\n"
-            "Alternatif: Ayarlar > Uygulamalar > Varsayılan uygulamalar > EYP Port"
+            "1) Bir .eyp, .eml veya .imz dosyasına sağ tıklayın.\n"
+            "2) Birlikte aç › Başka bir uygulama seç yolunu izleyin.\n"
+            "3) EYP Port uygulamasını seçin ve 'Her zaman' seçeneğini işaretleyin.\n\n"
+            "Alternatif: Ayarlar › Uygulamalar › Varsayılan uygulamalar › EYP Port"
         )
-        msg = QMessageBox(self)
-        msg.setWindowTitle("Nasıl Varsayılan Yapılır?")
-        msg.setText(text)
-        msg.setIcon(QMessageBox.Icon.Information)
-        open_btn = msg.addButton("Windows Ayarlarını Aç", QMessageBox.ButtonRole.ActionRole)
-        msg.addButton("Kapat", QMessageBox.ButtonRole.RejectRole)
-        msg.exec()
-        if msg.clickedButton() == open_btn:
+        choice = AppDialog.custom(
+            self,
+            title="Nasıl Varsayılan Yapılır?",
+            message="Microsoft Store sürümünde dosya ilişkilendirmesi",
+            description=description,
+            kind="info",
+            actions=[
+                DialogAction(key="close", label="Kapat", primary=False, is_cancel=True),
+                DialogAction(key="open_settings", label="Windows Ayarlarını Aç", primary=True, is_cancel=False),
+            ],
+            default_key="open_settings",
+        )
+        if choice == "open_settings":
             self._open_windows_defaults()
 
     # ═══════════════════════════════════════════════════════════
@@ -689,33 +703,35 @@ class SettingsDialog(QDialog):
 </head>
 <body>
   <h3>Temel Özellikler</h3>
-  <p>EYP Port; UYAP, UETS ve KEP üzerinden iletilen <b>.eyp</b>, <b>.eml</b>, <b>.udf</b>, <b>.imz</b> ve uyumlu <b>.zip</b> belgelerini internet bağlantısına gerek duymadan tek pencerede açıp incelemenizi sağlar.</p>
+  <p>EYP Port; UYAP, UETS ve KEP üzerinden iletilen <b>.eyp</b>, <b>.eml</b>, <b>.udf</b>, <b>.imz</b> ve uyumlu <b>.zip</b> belgelerini tamamen yerel ve çevrimdışı olarak tek pencerede açıp incelemenizi sağlar.</p>
 
-  <h3>Dosya Açma ve Yönetimi</h3>
+  <h3>Ana Ekran, Dosya Açma ve Son Belgeler</h3>
   <ul>
-    <li>Üst araç çubuğundaki <b>EYP / EML Aç</b> veya <b>UDF Aç</b> butonlarını kullanabilir ya da dosyayı pencereye sürükleyip bırakabilirsiniz.</li>
-    <li>Birden fazla paket ve ek aynı anda üst çalışma çubuğundaki sekmelerde açılabilir; sekmeler sürüklenerek sıralanabilir.</li>
-    <li>Sol yazışma bilgileri paneli üst çubuktaki panel butonuyla daraltılabilir veya ayırıcı çizgiden yeniden boyutlandırılabilir.</li>
+    <li>Ana ekrandaki <b>EYP / EML / KEP Aç (Ctrl+O)</b> ve <b>UYAP UDF Belgesi Aç (Ctrl+U)</b> kartlarını, üst araç çubuğunu kullanabilir ya da tekli/çoklu dosyaları doğrudan pencereye sürükleyip bırakabilirsiniz.</li>
+    <li>Açtığınız belgeler hızlı erişim için ana ekrandaki <b>Son Açılan Belgeler</b> kartında listelenir; satıra tıklayarak belgeyi yeniden açabilir, satır sonundaki <b>×</b> ile tekil olarak kaldırabilir veya <b>Temizle</b> bağlantısıyla listeyi sıfırlayabilirsiniz.</li>
+    <li>Açık belge yokken veya Ana Ekran görünümündeyken sol <b>Yazışma Bilgileri</b> paneli ve alt yakınlaştırma kontrolleri otomatik olarak gizlenir; belge açıldığında otomatik geri gelir.</li>
+    <li>Birden fazla paket ve ek aynı anda üst çalışma çubuğundaki sekmelerde açılabilir; sekmeler sürüklenerek sıralanabilir ve <b>Ctrl+W</b> ile kapatılabilir.</li>
+    <li>Belge açıkken sol panel üst çubuktaki panel butonuyla daraltılabilir veya ayırıcı çizgiden yeniden boyutlandırılabilir.</li>
   </ul>
 
-  <h3>Elektronik Yazışma Paketleri</h3>
-  <p>EYP paketleri açıldığında üst yazı otomatik olarak görüntülenir; Gönderen, Alıcı, Konu, Tarih, Sayı ve İleti ID bilgileri sol panelde salt okunur ve seçilebilir biçimde listelenir. Birden fazla alıcı varsa dağıtım listesi bağlantısı üzerinden tüm alıcılar incelenebilir.</p>
+  <h3>Elektronik Yazışma Paketleri ve EML / KEP</h3>
+  <p>EYP paketleri açıldığında üst yazı otomatik olarak görüntülenir; Gönderen, Alıcı, Konu, Tarih, Sayı ve İleti ID bilgileri sol panelde salt okunur ve seçilebilir biçimde listelenir. Birden fazla alıcı varsa dağıtım listesi bağlantısı üzerinden tüm alıcılar incelenebilir. EML ve KEP iletilerindeki HTML içerikler güvenlik amacıyla kayıt dışı profilde, uzak kaynaklar ve JavaScript kapalı olarak görüntülenir.</p>
 
   <h3>UDF Belgeleri</h3>
-  <p>UYAP <b>.udf</b> belgeleri doğrudan önizleme olarak açılır. Belge üzerinde düzenleme gerektiğinde sağ işlem çubuğundaki <b>UYAP Editör ile Aç</b> düğmesi ile dosya harici editörde açılabilir.</p>
+  <p>UYAP <b>.udf</b> belgeleri; orantılı tablo/kenarlık yapısı, <code>TabSet</code> cetvel hizalaması, sayfa numaralama, doğrulama QR kodu ve gömülü görsellerle gerçek sayfa düzenine uygun biçimde açılır. Merkezi dizini eksik veya bozuk UDF arşivleri otomatik olarak kurtarılır. Belge üzerinde düzenleme gerektiğinde sağ işlem çubuğundaki <b>UYAP Editör ile Aç</b> düğmesi ile dosya harici editörde açılabilir.</p>
 
   <h3>Belge ve Ek İşlemleri</h3>
   <ul>
     <li>Sol paneldeki <b>Belgeler ve Ekler</b> listesinden üst yazıya, eklere ve iç içe paketlere tek tıkla geçiş yapılır.</li>
-    <li>Sağ işlem çubuğundan dosya yolunu kopyalayabilir, PDF belgelerini Adobe Acrobat ile, UDF belgelerini UYAP Editör ile açabilir veya tüm sekmeleri kapatabilirsiniz.</li>
+    <li>Sağ işlem çubuğundan belgeyi yazdırabilir, paketi dışa aktarabilir, dosya yolunu kopyalayabilir, PDF belgelerini varsayılan PDF okuyucuda, UDF belgelerini UYAP Editör ile açabilir veya tüm sekmeleri kapatabilirsiniz.</li>
   </ul>
 
-  <h3>İmza ve Mühür Bilgileri</h3>
-  <p>Sol listedeki <b>Paraf, İmza ve Mühür</b> öğesi paket içindeki imza, mühür, paraf, kurum ve SHA-512 dosya özeti bilgilerini özetler. EYP paketlerinde <code>paketozeti.xml</code> mevcutsa SHA-512 dosya bütünlüğü kontrol edilir; kriptografik imza geçerliliği ve sertifika güven zinciri doğrulaması uygulama tarafından yapılmaz.</p>
+  <h3>İmza, Mühür ve Güvenlik</h3>
+  <p>Sol listedeki <b>Paraf, İmza ve Mühür</b> öğesi paket içindeki imza, mühür, paraf, kurum ve SHA-512 dosya özeti bilgilerini özetler. EYP paketlerinde <code>paketozeti.xml</code> mevcutsa SHA-512 dosya bütünlüğü kontrol edilir; kriptografik imza geçerliliği ve sertifika güven zinciri doğrulaması uygulama tarafından yapılmaz. Geçici çalışma klasörleri uygulama kapanırken otomatik temizlenir.</p>
 
   <h3>Yazdırma ve Dışa Aktarma</h3>
   <ul>
-    <li><b>Yazdır (Ctrl+P):</b> Aktif sekmedeki PDF, görsel, HTML, UDF veya imza raporunu doğrudan yazıcıya ya da PDF yazıcısına gönderir.</li>
+    <li><b>Yazdır (Ctrl+P):</b> Aktif sekmedeki PDF, görsel, HTML, UDF veya imza raporunu yüksek çözünürlüklü (HiDPI) ölçeklemeyle doğrudan yazıcıya ya da PDF yazıcısına gönderir.</li>
     <li><b>Dışa Aktar (Ctrl+E):</b> Aktif paket içindeki tüm belge ve ekleri seçeceğiniz bir klasöre çıkarır.</li>
   </ul>
 
@@ -726,13 +742,20 @@ class SettingsDialog(QDialog):
   <table class="shortcuts">
     <tr><th style="width: 140px;">Kısayol</th><th>İşlev</th></tr>
     <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">O</span></td><td>Desteklenen dosya aç (EYP, EML, UDF, IMZ, ZIP)</td></tr>
-    <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">U</span></td><td>UDF belgesi aç</td></tr>
+    <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">U</span></td><td>UYAP UDF belgesi aç</td></tr>
+    <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">W</span></td><td>Aktif sekmeyi kapat</td></tr>
     <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">P</span></td><td>Aktif belgeyi yazdır</td></tr>
     <tr><td><span class="kbd">Ctrl</span> + <span class="kbd">E</span></td><td>Aktif paketi klasöre dışa aktar</td></tr>
     <tr><td><span class="kbd">F11</span></td><td>Tam ekran görünümünü aç / kapat</td></tr>
   </table>
 
   <h3>Sık Sorulan Sorular</h3>
+  <div class="q">Açık belge yokken sol panel neden görünmüyor?</div>
+  <div class="a">Yazışma bilgileri ve ekler ağacı yalnızca açık bir belge varken anlamlı olduğundan ana ekranda otomatik gizlenir. Herhangi bir dosya açtığınızda sol panel ve yakınlaştırma araçları otomatik olarak görünür.</div>
+
+  <div class="q">Son açılan belgeler listesini nasıl temizlerim?</div>
+  <div class="a">Ana ekrandaki <b>Son Açılan Belgeler</b> kartında tek bir kaydı kaldırmak için satır sonundaki <b>×</b> simgesine, tüm listeyi silmek için sağ üstteki <b>Temizle</b> bağlantısına tıklayabilirsiniz.</div>
+
   <div class="q">Birden fazla EYP paketini aynı anda açabilir miyim?</div>
   <div class="a">Evet. Her paketin üst yazısı üst sekme çubuğunda paket sayısı veya dosya adıyla ayırt edilerek açılır; sekmeler arası geçişte sol panel otomatik olarak ilgili pakete güncellenir.</div>
 
@@ -857,7 +880,8 @@ class SettingsDialog(QDialog):
         if clipboard:
             clipboard.setText(self._license_plain_text)
             self.btn_copy_license.setText("Kopyalandı")
-            QTimer.singleShot(1500, lambda: self.btn_copy_license.setText("Tümünü Kopyala"))
+            show_success_toast(self, "Lisans metni panoya kopyalandı.")
+            QTimer.singleShot(1500, self, lambda: self.btn_copy_license.setText("Tümünü Kopyala"))
 
     # ═══════════════════════════════════════════════════════════
     # WINDOWS REGISTRY İŞLEMLERİ (Mevcut altyapı korunur)
@@ -865,24 +889,21 @@ class SettingsDialog(QDialog):
     def _apply_registry_settings(self):
         """Windows Kayıt Defteri işlemlerini gerçekleştirir."""
         if sys.platform != "win32":
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Uyarı")
-            msg.setText("Bu özellik sadece Windows işletim sisteminde çalışır.")
-            msg.setIcon(QMessageBox.Icon.Warning)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            AppDialog.warning(
+                self,
+                "Desteklenmeyen Platform",
+                "Bu özellik yalnızca Windows işletim sisteminde çalışır.",
+                "Dosya ilişkilendirme ve sağ tık menüsü ayarları Windows kayıt defteri gerektirir.",
+            )
             return
 
         if is_msix_packaged():
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Bilgi")
-            msg.setText(
-                "Microsoft Store sürümünde Windows entegrasyonu uygulama içinden otomatik uygulanamaz.\n\n"
-                "Lütfen 'Windows Varsayılan Uygulama Ayarlarını Aç' bağlantısını kullanarak uzantılar için EYP Port'u seçin."
+            AppDialog.info(
+                self,
+                "Microsoft Store Sürümü",
+                "Windows entegrasyonu uygulama içinden otomatik uygulanamıyor.",
+                "Lütfen 'Windows Varsayılan Uygulama Ayarlarını Aç' bağlantısını kullanarak uzantılar için EYP Port'u seçin.",
             )
-            msg.setIcon(QMessageBox.Icon.Information)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
             return
 
         try:
@@ -914,32 +935,35 @@ class SettingsDialog(QDialog):
             except Exception:
                 pass
 
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Başarılı")
-            msg.setText("Sistem ayarları başarıyla güncellendi.")
-            msg.setIcon(QMessageBox.Icon.Information)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            show_success_toast(self, "Sistem ayarları kaydedildi.")
         except Exception as e:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Hata")
-            msg.setText(f"Ayarlar uygulanırken bir hata oluştu:\n{str(e)}")
-            msg.setIcon(QMessageBox.Icon.Critical)
-            msg.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
-            msg.exec()
+            AppDialog.error(
+                self,
+                "Ayarlar Kaydedilemedi",
+                "Sistem ayarları uygulanırken bir hata oluştu.",
+                "Windows kayıt defteri güncellenemedi. İzinleri kontrol edip tekrar deneyin.",
+                details=str(e),
+            )
+
+    @staticmethod
+    def _resolve_launch_command() -> str:
+        """os.chdir(%TEMP%) sonrasından etkilenmeyen gerçek uygulama başlatma komutunu döndürür."""
+        if getattr(sys, "frozen", False):
+            exe_path = os.path.abspath(sys.executable)
+            return f'"{exe_path}" "%1"'
+
+        script_path = os.environ.get("EYPPORT_LAUNCH_PATH") or str(bundle_root() / "main.py")
+        if not os.path.isfile(script_path):
+            script_path = str(bundle_root() / "main.py")
+        python_exe = os.path.abspath(sys.executable)
+        return f'"{python_exe}" "{os.path.abspath(script_path)}" "%1"'
 
     def _add_to_context_menu(self):
         """Windows Sağ Tık Menüsüne 'EYP Port ile Aç' ekler."""
         import winreg
 
         classes_root = r"Software\Classes"
-        python_exe = sys.executable
-        script_path = os.path.abspath(sys.argv[0])
-
-        if script_path.endswith(".py"):
-            command = f'"{python_exe}" "{script_path}" "%1"'
-        else:
-            command = f'"{script_path}" "%1"'
+        command = self._resolve_launch_command()
 
         self._set_reg_key(winreg.HKEY_CURRENT_USER, classes_root + r"\*\shell\EypPort\command", "", command)
         self._set_reg_key(winreg.HKEY_CURRENT_USER, classes_root + r"\*\shell\EypPort", "", "EYP Port ile Aç")
@@ -968,12 +992,7 @@ class SettingsDialog(QDialog):
         import winreg
 
         classes_root = r"Software\Classes"
-        python_exe = sys.executable
-        script_path = os.path.abspath(sys.argv[0])
-        if script_path.endswith(".py"):
-            command = f'"{python_exe}" "{script_path}" "%1"'
-        else:
-            command = f'"{script_path}" "%1"'
+        command = self._resolve_launch_command()
 
         for ext in exts:
             app_name = f"EypPort{ext.replace('.', '_')}"
@@ -989,7 +1008,7 @@ class SettingsDialog(QDialog):
                 self._set_reg_key(winreg.HKEY_CURRENT_USER, classes_root + f"\\{app_name}\\DefaultIcon", "", icon_path)
 
     def _disassociate_own_files(self, exts: list[str]):
-        """Yalnızca EYP Port'a bağlı olan uzantı anahtarlarını kaldırır (diğer uygulamalara dokunmaz)."""
+        """Yalnızca EYP Port'a bağlı olan uzantı ve ProgID anahtarlarını temizler."""
         import winreg
         for ext in exts:
             subkey = rf"Software\Classes\{ext}"
@@ -1001,6 +1020,19 @@ class SettingsDialog(QDialog):
                         winreg.DeleteValue(k, "")
             except OSError:
                 pass
+
+            # Artık kullanılmayan EypPort ProgID alt anahtarlarını da temizle
+            for prog_sub in (
+                rf"Software\Classes\{app_name}\shell\open\command",
+                rf"Software\Classes\{app_name}\shell\open",
+                rf"Software\Classes\{app_name}\shell",
+                rf"Software\Classes\{app_name}\DefaultIcon",
+                rf"Software\Classes\{app_name}",
+            ):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, prog_sub)
+                except OSError:
+                    pass
 
     def _set_reg_key(self, root, path, name, value):
         import winreg

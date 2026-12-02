@@ -188,6 +188,10 @@ class Toolbar(QWidget):
         self.btn_toggle_sidebar.setChecked(visible)
         self.btn_toggle_sidebar.blockSignals(False)
 
+    def set_sidebar_button_visible(self, visible: bool):
+        """Belge yokken veya ana ekrandayken sol panel aç/kapa düğmesini gizler."""
+        self.btn_toggle_sidebar.setVisible(visible)
+
     def refresh_theme(self):
         """Tema değiştiğinde tüm toolbar ve sekme ikonlarını günceller."""
         c = ThemeManager.instance().colors
