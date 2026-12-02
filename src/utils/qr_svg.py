@@ -215,7 +215,6 @@ def _build_matrix(payload: bytes) -> list[list[int]]:
             set_fn(i, 6, bit)
 
     # Dark module & format info placeholders
-    set_fn(size - 8, 8, 1)
     for i in range(9):
         if not is_func[8][i]:
             set_fn(8, i, 0)
@@ -223,7 +222,9 @@ def _build_matrix(payload: bytes) -> list[list[int]]:
             set_fn(i, 8, 0)
     for i in range(8):
         set_fn(8, size - 1 - i, 0)
+    for i in range(7):
         set_fn(size - 1 - i, 8, 0)
+    set_fn(size - 8, 8, 1)
 
     # Version info (>= 7)
     if version >= 7:
@@ -269,7 +270,7 @@ def _build_matrix(payload: bytes) -> list[list[int]]:
         for i in range(8):
             grid[8][size - 1 - i] = (fb >> i) & 1
         for i in range(7):
-            grid[size - 7 + i][8] = (fb >> (14 - i)) & 1
+            grid[size - 1 - i][8] = (fb >> (14 - i)) & 1
 
     def mask_cond(m: int, r: int, c: int) -> bool:
         if m == 0: return (r + c) % 2 == 0

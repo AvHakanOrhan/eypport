@@ -5472,12 +5472,13 @@ class DocumentSession:
         text += "kodu ile erişebilirsiniz."
 
         qr_svg = ""
-        qr_target_code = verification_code or web_id
-        if qr_target_code:
+        if verification_code:
             try:
                 from ..utils.qr_svg import generate_qr_svg
-                qr_payload = f"https://vatandas.uyap.gov.tr/?kod={qr_target_code}"
-                qr_svg = generate_qr_svg(qr_payload, quiet_zone=1)
+                # Resmi UYAP (udf.adalet.gov.tr) QR doğrulama URL formatı:
+                # https://evrakdogrula.uyap.gov.tr/<uyapdogrulamakodu> (ECC Level M)
+                qr_payload = f"https://evrakdogrula.uyap.gov.tr/{verification_code}"
+                qr_svg = generate_qr_svg(qr_payload, quiet_zone=2)
             except Exception:
                 qr_svg = ""
 
