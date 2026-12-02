@@ -1,0 +1,47 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
+  <Identity Name="Av.HakanOrhan.EYPPort" Publisher="CN=DAFA5B4C-52C0-442C-B391-091CE74AB60F" Version="1.0.6.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>EYP Port</DisplayName>
+    <PublisherDisplayName>Av.Hakan Orhan</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="EypPort\EypPort.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="EYP Port" Square150x150Logo="Assets\square150x150.png" Square44x44Logo="Assets\Square44x44Logo_v105.png" Description="EypPort Application" BackgroundColor="transparent">
+        <uap:DefaultTile Wide310x150Logo="Assets\wide310x150.png" Square310x310Logo="Assets\square310x310.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="eyp">
+            <uap:DisplayName>EYP Paketi</uap:DisplayName>
+            <uap:Logo>Assets\square44x44.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.eyp</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="eml">
+            <uap:DisplayName>KEP E-Posta (.eml)</uap:DisplayName>
+            <uap:Logo>Assets\square44x44.png</uap:Logo>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.eml</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+  <mp:PhoneIdentity PhoneProductId="92e6c823-20ed-4d1f-afe0-da0022645051" PhonePublisherId="04d10aa1-d0b7-4114-84c0-296945e0f562" />
+</Package>

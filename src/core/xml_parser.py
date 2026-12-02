@@ -194,43 +194,6 @@ class EYPXmlParser:
             pass
         return rels
 
-    def _parse_imz_file(self, imz_path: str) -> list:
-        """Binary .imz (CAdES) dosyasından sertifika bilgilerini çıkarır."""
-        certs_info = []
-        try:
-            from cryptography.hazmat.primitives.serialization import pkcs7
-            with open(imz_path, "rb") as f:
-                data = f.read()
-            
-            try:
-                certificates = pkcs7.load_der_pkcs7_certificates(data)
-            except:
-                certificates = pkcs7.load_pem_pkcs7_certificates(data)
-            
-            for cert in certificates:
-                def get_cn(x509_name):
-                    for attr in x509_name:
-                        if attr.oid._name == "commonName": return attr.value
-                    return str(x509_name)
-                
-                try:
-                    not_before = cert.not_valid_before_utc
-                    not_after = cert.not_valid_after_utc
-                except AttributeError:
-                    not_before = cert.not_valid_before
-                    not_after = cert.not_valid_after
-
-                certs_info.append({
-                    "name": get_cn(cert.subject),
-                    "issuer": get_cn(cert.issuer),
-                    "serial": hex(cert.serial_number).upper().replace("0X", ""),
-                    "valid_from": not_before.strftime("%d.%m.%Y"),
-                    "valid_to": not_after.strftime("%d.%m.%Y")
-                })
-        except Exception:
-            pass
-        return certs_info
-
     def _parse_nihai_ozet(self, xml_path: str, metadata: EYPMetadata):
         try:
             tree = ET.parse(xml_path)
@@ -281,15 +244,40 @@ class EYPXmlParser:
             paraphers = []
             for paraf_node in root.findall(".//{*}Paraf"):
                 p_info = {}
-                ikinci_ad = self._find_text(paraf_node, "Parafci/Kisi/IkinciAdi") or self._find_text(paraf_node, "Parafçı/Kişi/İkinciAdı") or ""
+                ad = (
+                    self._find_text(paraf_node, "Parafci/Kisi/IlkAdi")
+                    or self._find_text(paraf_node, "Parafçı/Kişi/İlkAdı")
+                    or self._find_text(paraf_node, "IlkAdi")
+                    or self._find_text(paraf_node, "İlkAdı")
+                    or ""
+                )
+                soyad = (
+                    self._find_text(paraf_node, "Parafci/Kisi/Soyadi")
+                    or self._find_text(paraf_node, "Parafçı/Kişi/Soyadı")
+                    or self._find_text(paraf_node, "Soyadi")
+                    or self._find_text(paraf_node, "Soyadı")
+                    or ""
+                )
+                ikinci_ad = (
+                    self._find_text(paraf_node, "Parafci/Kisi/IkinciAdi")
+                    or self._find_text(paraf_node, "Parafçı/Kişi/İkinciAdı")
+                    or ""
+                )
                 if ad:
                     full_name = ad
-                    if ikinci_ad: full_name += f" {ikinci_ad}"
-                    if soyad and soyad != "-": full_name += f" {soyad}"
+                    if ikinci_ad:
+                        full_name += f" {ikinci_ad}"
+                    if soyad and soyad != "-":
+                        full_name += f" {soyad}"
                     p_info["name"] = full_name
-                p_info["title"] = self._find_text(paraf_node, "Parafci/Kisi/Unvan") or self._find_text(paraf_node, "Parafci/Kisi/Makam") or ""
-                p_info["tckn"] = self._find_text(paraf_node, "Parafci/TCKN") or ""
-                p_info["date"] = self._find_text(paraf_node, "Zaman") or ""
+                p_info["title"] = (
+                    self._find_text(paraf_node, "Parafci/Kisi/Unvan")
+                    or self._find_text(paraf_node, "Parafci/Kisi/Makam")
+                    or self._find_text(paraf_node, "Unvan")
+                    or ""
+                )
+                p_info["tckn"] = self._find_text(paraf_node, "Parafci/TCKN") or self._find_text(paraf_node, "TCKN") or ""
+                p_info["date"] = self._find_text(paraf_node, "Zaman") or self._find_text(paraf_node, "Tarih") or ""
                 if p_info.get("name"):
                     paraphers.append(p_info)
             metadata.paraphers = paraphers
@@ -608,23 +596,38 @@ class EYPXmlParser:
             content_info = cms.ContentInfo.load(data)
             signed_data = content_info['content']
             
-            # Tüm sertifikaları bir haritaya koy (Serial -> Cert)
+            # Tüm sertifikaları bir haritaya koy (Serial -> Cert, SKI -> Cert)
             cert_map = {}
-            if 'certificates' in signed_data:
+            ski_map = {}
+            if 'certificates' in signed_data and signed_data['certificates']:
                 for cert_choice in signed_data['certificates']:
+                    if getattr(cert_choice, 'name', None) != 'certificate':
+                        continue
                     c = cert_choice.chosen
-                    serial = hex(c.serial_number).upper().replace("0X", "")
+                    serial_int = int(c.serial_number)
+                    serial = hex(serial_int).upper().replace("0X", "")
                     cert_map[serial] = c
+                    try:
+                        if c.key_identifier:
+                            ski_map[c.key_identifier] = c
+                    except Exception:
+                        pass
             
             # Sadece gerçek imzalayanları (SignerInfo) işle
-            if 'signer_infos' in signed_data:
+            if 'signer_infos' in signed_data and signed_data['signer_infos']:
                 for signer_info in signed_data['signer_infos']:
                     sid = signer_info['sid']
                     target_cert = None
                     
                     if sid.name == 'issuer_and_serial_number':
-                        target_serial = hex(sid.chosen['serial_number']).upper().replace("0X", "")
+                        raw_serial = sid.chosen['serial_number']
+                        serial_val = int(raw_serial.native if hasattr(raw_serial, 'native') else raw_serial)
+                        target_serial = hex(serial_val).upper().replace("0X", "")
                         target_cert = cert_map.get(target_serial)
+                    elif sid.name == 'subject_key_identifier':
+                        raw_ski = sid.chosen
+                        ski_val = raw_ski.native if hasattr(raw_ski, 'native') else bytes(raw_ski)
+                        target_cert = ski_map.get(ski_val)
                     
                     if not target_cert and cert_map:
                         if len(cert_map) == 1:

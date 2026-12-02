@@ -1,9 +1,11 @@
 import os
+import re
+import html
 import email
 from email import policy
 import mimetypes
 from .models import EYPPackage, EYPMetadata, EYPAttachment
-from ..utils.file_utils import get_mime_category
+from ..utils.file_utils import get_mime_category, safe_filename
 
 class KEPParser:
     """EML dosyalarını (KEP İletilerini) parse eder ve EYPPackage modeline dönüştürür."""
@@ -98,7 +100,17 @@ class KEPParser:
                                 filename = "Ekli İleti (Asıl Mesaj).eml"
                         except Exception: payload = b""
                     
-                    filepath = os.path.join(extract_dir, filename)
+                    clean_name = safe_filename(os.path.basename(filename)) or "ek_dosya.bin"
+                    filepath = os.path.join(extract_dir, clean_name)
+                    # Aynı isimli ek varsa üzerine yazmayı önle
+                    if os.path.exists(filepath):
+                        stem, ext = os.path.splitext(clean_name)
+                        idx = 1
+                        while os.path.exists(filepath):
+                            filepath = os.path.join(extract_dir, f"{stem}_{idx}{ext}")
+                            idx += 1
+                    if cid:
+                        cid_map[cid.strip('<>')] = os.path.basename(filepath)
                     
                     if payload:
                         with open(filepath, 'wb') as out_f:
@@ -129,4 +141,37 @@ class KEPParser:
             
     @staticmethod
     def parse_metadata(kep_html_path: str) -> EYPMetadata:
-        return EYPMetadata()
+        """HTML tabanlı KEP iletisinden (ana_evrak.html) üstveri çıkarır."""
+        meta = EYPMetadata()
+        meta.version = "KEP (HTML)"
+
+        if not kep_html_path or not os.path.exists(kep_html_path):
+            return meta
+
+        content = None
+        for enc in ("utf-8", "windows-1254", "iso-8859-9", "latin5"):
+            try:
+                with open(kep_html_path, "r", encoding=enc) as f:
+                    content = f.read()
+                break
+            except UnicodeDecodeError:
+                continue
+
+        if not content:
+            return meta
+
+        def _extract_field(pattern: str) -> str:
+            m = re.search(pattern, content, re.IGNORECASE | re.DOTALL)
+            if not m:
+                return ""
+            raw = re.sub(r"<[^>]+>", " ", m.group(1))
+            return " ".join(html.unescape(raw).split()).strip()
+
+        meta.sender = _extract_field(r"Gönderen\s*:?\s*</td>\s*<td[^>]*>(.*?)</td>")
+        receiver = _extract_field(r"Alıcı\s*:?\s*</td>\s*<td[^>]*>(.*?)</td>")
+        if receiver:
+            meta.receiver = receiver
+            meta.receivers = [r.strip() for r in receiver.split(",") if r.strip()]
+        meta.subject = _extract_field(r"Konu\s*:?\s*</td>\s*<td[^>]*>(.*?)</td>")
+        meta.date = _extract_field(r"Tarih\s*:?\s*</td>\s*<td[^>]*>(.*?)</td>")
+        return meta

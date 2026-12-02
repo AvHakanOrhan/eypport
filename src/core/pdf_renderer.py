@@ -62,13 +62,13 @@ class PDFRenderer:
         
         return self._page_count
     
-    def render_page(self, page_index: int, dpi: int = 150) -> Optional[QPixmap]:
+    def render_page(self, page_index: int, dpi: int = 192) -> Optional[QPixmap]:
         """
         Belirtilen sayfayı QPixmap olarak render eder.
         
         Args:
             page_index: Sayfa indeksi (0 tabanlı)
-            dpi: Render çözünürlüğü
+            dpi: Render çözünürlüğü (varsayılan 192 DPI = 96 DPI @ 2x HiDPI)
             
         Returns:
             QPixmap veya None
@@ -86,14 +86,26 @@ class PDFRenderer:
             return self._cache[cache_key]
         
         try:
-            # Sayfayı render et
+            # Sayfayı yüksek keskinlikte anti-aliased render et
             page = self._document[page_index]
             scale = dpi / 72.0
-            bitmap = page.render(scale=scale)
+            try:
+                bitmap = page.render(
+                    scale=scale,
+                    may_draw_forms=True,
+                    no_smoothtext=False,
+                    no_smoothpath=False,
+                    no_smoothimage=False,
+                )
+            except TypeError:
+                bitmap = page.render(scale=scale)
             pil_image = bitmap.to_pil()
             
             # PIL → QPixmap dönüşümü
             pixmap = self._pil_to_qpixmap(pil_image)
+            # 192 DPI (= 2x @ 96 DPI) render edildiğinde mantıksal A4 boyutunu koru (HiDPI keskinlik)
+            if dpi >= 192:
+                pixmap.setDevicePixelRatio(dpi / 96.0)
             
             # Önbelleğe ekle
             self._cache[cache_key] = pixmap
@@ -116,15 +128,17 @@ class PDFRenderer:
     
     def close(self):
         """PDF dosyasını kapatır."""
+        old_path = self._file_path
         if self._document:
             self._document.close()
             self._document = None
         self._page_count = 0
         self._file_path = ""
         # Bu dosyanın önbelleğini temizle
-        keys_to_remove = [k for k in self._cache if k[0] == self._file_path]
-        for key in keys_to_remove:
-            del self._cache[key]
+        if old_path:
+            keys_to_remove = [k for k in self._cache if k[0] == old_path]
+            for key in keys_to_remove:
+                del self._cache[key]
     
     def clear_cache(self):
         """Tüm önbelleği temizler."""

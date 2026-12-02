@@ -27,6 +27,17 @@ class EYPHandler:
         self._validator = EYPValidator()
         self._temp_manager = TempManager.instance()
     
+    @staticmethod
+    def _safe_extract_zip(zip_ref: zipfile.ZipFile, dest_dir: str):
+        """ZIP içeriğini yol geçişi (Zip Slip) saldırılarına karşı güvenli çıkarır."""
+        dest_real = os.path.realpath(dest_dir)
+        os.makedirs(dest_real, exist_ok=True)
+        for info in zip_ref.infolist():
+            target_path = os.path.realpath(os.path.join(dest_real, info.filename))
+            if not (target_path == dest_real or target_path.startswith(dest_real + os.sep)):
+                continue
+            zip_ref.extract(info, dest_real)
+
     def open_package(self, eyp_path: str) -> EYPPackage:
         """
         EYP paketini açar ve tam analiz yapar.
@@ -84,7 +95,7 @@ class EYPHandler:
                         inner_extract = os.path.join(extract_path, f"_inner_{f}")
                         if zipfile.is_zipfile(inner_path):
                             with zipfile.ZipFile(inner_path, 'r') as inner_zip:
-                                inner_zip.extractall(inner_extract)
+                                self._safe_extract_zip(inner_zip, inner_extract)
                             # İç paketin metadatasını mevcut metadata ile birleştir
                             self._xml_parser.parse_metadata(inner_extract, package.metadata)
                     except Exception: pass
@@ -106,7 +117,7 @@ class EYPHandler:
             package.is_valid = True
         else:
             with zipfile.ZipFile(eyp_path, 'r') as zip_ref:
-                zip_ref.extractall(str(extract_path))
+                self._safe_extract_zip(zip_ref, str(extract_path))
             
             # 5. KEP tespiti ve Metadata oku
             kep_html_path = None
@@ -180,7 +191,7 @@ class EYPHandler:
                 
                 # 1. Teknik dosyaları gizle (XML, IMZ, PSMDCP, RELS vb.)
                 # Bunlar zaten kartta/üstveride gösteriliyor
-                hide_exts = ['.xml', '.imz', '.psmdcp', '.rels', '.p7s', '.psmdcp']
+                hide_exts = ['.xml', '.imz', '.psmdcp', '.rels', '.p7s']
                 if any(lower_name.endswith(ext) for ext in hide_exts):
                     continue
                 

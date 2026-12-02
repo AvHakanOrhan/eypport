@@ -15,12 +15,13 @@ from typing import Optional
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTabWidget, QTabBar,
     QLabel, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
+    QGraphicsRectItem, QGraphicsDropShadowEffect,
     QHBoxLayout, QPushButton, QSizePolicy, QFrame, QPlainTextEdit, QTextBrowser,
     QDialog, QSlider, QFileDialog, QDoubleSpinBox
 )
-from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer, QUrl
+from PySide6.QtCore import Signal, Qt, QSize, QMarginsF, QTimer, QUrl, QRectF
 from PySide6.QtGui import (
-    QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, 
+    QFont, QPixmap, QWheelEvent, QKeyEvent, QPainter, QBrush, QColor, QPen,
     QPageLayout, QPageSize, QGuiApplication, QDesktopServices, QTransform
 )
 from PySide6.QtPrintSupport import QPrinter
@@ -29,6 +30,7 @@ from ..core.document_session import DocumentSession
 from ..core.models import EYPAttachment, EYPPackage
 from ..core.pdf_renderer import PDFRenderer
 from ..utils.lucide_icons import get_icon, get_pixmap
+from ..utils.theme_manager import ThemeManager
 
 try:
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -56,44 +58,50 @@ if WEBENGINE_AVAILABLE:
                 elif "forward" in txt: action.setText("İleri")
                 elif "stop" in txt: action.setText("Durdur")
             menu.exec(event.globalPos())
+
+    class ExternalWebPage(QWebEnginePage):
+        """Linklere tıklandığında sistem tarayıcısında açılmasını sağlayan özel sayfa."""
+        def acceptNavigationRequest(self, url: QUrl, _type: QWebEnginePage.NavigationType, isMainFrame: bool) -> bool:
+            if _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
+                QDesktopServices.openUrl(url)
+                return False
+            return super().acceptNavigationRequest(url, _type, isMainFrame)
+
+        def chooseCustomContextMenu(self, menu, data):
+            """Web sayfasındaki sağ tık menüsünü Türkçeleştirir."""
+            for action in menu.actions():
+                if action.text() == "&Copy": action.setText("Kopyala")
+                elif action.text() == "Select &All": action.setText("Tümünü Seç")
+                elif action.text() == "Save &as...": action.setText("Farklı Kaydet...")
+                elif action.text() == "&Print...": action.setText("Yazdır...")
+                # Gereksiz/İngilizce kalan diğerlerini temizle veya Türkçeleştir
+                elif action.isSeparator(): continue
+                elif action.text() in ["Back", "Forward", "Reload", "Stop"]: 
+                    action.setVisible(False)
 else:
     class TurkishWebView(object):
         pass
 
-
-class ExternalWebPage(QWebEnginePage):
-    """Linklere tıklandığında sistem tarayıcısında açılmasını sağlayan özel sayfa."""
-    def acceptNavigationRequest(self, url: QUrl, _type: QWebEnginePage.NavigationType, isMainFrame: bool) -> bool:
-        if _type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked:
-            QDesktopServices.openUrl(url)
-            return False
-        return super().acceptNavigationRequest(url, _type, isMainFrame)
-
-    def chooseCustomContextMenu(self, menu, data):
-        """Web sayfasındaki sağ tık menüsünü Türkçeleştirir."""
-        for action in menu.actions():
-            if action.text() == "&Copy": action.setText("Kopyala")
-            elif action.text() == "Select &All": action.setText("Tümünü Seç")
-            elif action.text() == "Save &as...": action.setText("Farklı Kaydet...")
-            elif action.text() == "&Print...": action.setText("Yazdır...")
-            # Gereksiz/İngilizce kalan diğerlerini temizle veya Türkçeleştir
-            elif action.isSeparator(): continue
-            elif action.text() in ["Back", "Forward", "Reload", "Stop"]: 
-                action.setVisible(False)
+    class ExternalWebPage(object):
+        pass
 
 
 class PDFGraphicsView(QGraphicsView):
-    """PDF sayfa görüntüleme — zoom ve pan destekli."""
+    """PDF sayfa görüntüleme — HiDPI net render, kağıt çerçevesi, zoom ve pan destekli."""
     
     zoom_changed = Signal(int)  # yüzde
+    _SCENE_PAD_X = 36.0
+    _SCENE_PAD_Y = 24.0
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("pdfView")
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setRenderHints(
-            self.renderHints() |
-            self.renderHints().__class__.Antialiasing |
-            self.renderHints().__class__.SmoothPixmapTransform
+            self.renderHints()
+            | QPainter.RenderHint.Antialiasing
+            | QPainter.RenderHint.TextAntialiasing
+            | QPainter.RenderHint.SmoothPixmapTransform
         )
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -107,43 +115,103 @@ class PDFGraphicsView(QGraphicsView):
         self._auto_fit_enabled = True
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
+        self.setBackgroundBrush(QBrush(QColor(ThemeManager.instance().colors["BG_WORKSPACE"])))
         self._pixmap_item: Optional[QGraphicsPixmapItem] = None
+        self._paper_frame_item: Optional[QGraphicsRectItem] = None
+        self._paper_shadow: Optional[QGraphicsDropShadowEffect] = None
+        self._page_rect = QRectF()
     
+    def _paper_palette(self):
+        tm = ThemeManager.instance()
+        is_dark = tm.is_dark
+        border_col = QColor("#334155") if is_dark else QColor("#CBD5E1")
+        shadow_col = QColor(0, 0, 0, 105) if is_dark else QColor(15, 23, 42, 38)
+        return border_col, shadow_col
+
+    def update_theme(self):
+        c = ThemeManager.instance().colors
+        self.setBackgroundBrush(QBrush(QColor(c["BG_WORKSPACE"])))
+        border_col, shadow_col = self._paper_palette()
+        if self._paper_frame_item is not None:
+            pen = QPen(border_col, 1.0)
+            pen.setCosmetic(True)
+            self._paper_frame_item.setPen(pen)
+        if self._paper_shadow is not None:
+            self._paper_shadow.setColor(shadow_col)
+
     def set_pixmap(self, pixmap: QPixmap):
-        """Sayfayı görüntüler."""
+        """Sayfayı kağıt gölgesi, ince çerçeve ve keskin SmoothTransformation ile görüntüler."""
         self.resetTransform()
         self._zoom_factor = 1.0
         self._min_zoom_factor = 0.1
         self._initial_fit_done = False
         self._auto_fit_enabled = True
         self._scene.clear()
+        self._paper_frame_item = None
+        self._paper_shadow = None
+
+        dpr = max(1.0, float(pixmap.devicePixelRatio()))
+        logical_w = pixmap.width() / dpr
+        logical_h = pixmap.height() / dpr
+        self._page_rect = QRectF(0.0, 0.0, logical_w, logical_h)
+
+        border_col, shadow_col = self._paper_palette()
+        paper_bg = QGraphicsRectItem(self._page_rect)
+        paper_bg.setBrush(QBrush(QColor("#FFFFFF")))
+        paper_bg.setPen(Qt.PenStyle.NoPen)
+        shadow = QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 4)
+        shadow.setColor(shadow_col)
+        paper_bg.setGraphicsEffect(shadow)
+        paper_bg.setZValue(0)
+        self._scene.addItem(paper_bg)
+        self._paper_shadow = shadow
+
         self._pixmap_item = self._scene.addPixmap(pixmap)
-        self._scene.setSceneRect(pixmap.rect().toRectF())
+        self._pixmap_item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        self._pixmap_item.setZValue(1)
+
+        border_item = QGraphicsRectItem(self._page_rect)
+        border_item.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(border_col, 1.0)
+        pen.setCosmetic(True)
+        border_item.setPen(pen)
+        border_item.setZValue(2)
+        self._scene.addItem(border_item)
+        self._paper_frame_item = border_item
+
+        self._scene.setSceneRect(
+            self._page_rect.adjusted(
+                -self._SCENE_PAD_X,
+                -self._SCENE_PAD_Y,
+                self._SCENE_PAD_X,
+                self._SCENE_PAD_Y,
+            )
+        )
         self.fit_to_width()
         self._reset_page_position()
         QTimer.singleShot(0, self.fit_to_width)
     
     def fit_to_width(self):
-        """Sayfayi gorunume sigdir."""
-        if self._pixmap_item:
-            scene_rect = self._scene.sceneRect()
-            view_width = self.viewport().width()
-            view_height = self.viewport().height()
-            if scene_rect.width() > 0 and scene_rect.height() > 0:
-                width_factor = view_width / scene_rect.width()
-                height_factor = view_height / scene_rect.height()
-                factor = min(width_factor, height_factor)
-                self.resetTransform()
-                self.scale(factor, factor)
-                self._zoom_factor = factor
-                
-                # İlk açılıştaki boyutu minimum sınır olarak belirle
-                if not self._initial_fit_done:
-                    self._min_zoom_factor = factor
-                    self._initial_fit_done = True
-                
-                self._emit_zoom()
-                self._reset_page_position()
+        """Sayfayı üst/alt nefes boşluğu koruyarak görünüme sığdırır."""
+        if self._pixmap_item and not self._page_rect.isEmpty():
+            view_width = max(1, self.viewport().width() - 48)
+            view_height = max(1, self.viewport().height() - 36)
+            width_factor = view_width / self._page_rect.width()
+            height_factor = view_height / self._page_rect.height()
+            factor = min(width_factor, height_factor)
+            self.resetTransform()
+            self.scale(factor, factor)
+            self._zoom_factor = factor
+            
+            # İlk açılıştaki boyutu minimum sınır olarak belirle
+            if not self._initial_fit_done:
+                self._min_zoom_factor = factor
+                self._initial_fit_done = True
+            
+            self._emit_zoom()
+            self._reset_page_position()
 
     def _reset_page_position(self):
         """Sayfa gecisinde ilk acilis konumuna doner."""
@@ -203,6 +271,9 @@ class PDFGraphicsView(QGraphicsView):
         """Görünümü temizler."""
         self._scene.clear()
         self._pixmap_item = None
+        self._paper_frame_item = None
+        self._paper_shadow = None
+        self._page_rect = QRectF()
 
 
 class OverlayDebugDialog(QDialog):
@@ -312,9 +383,10 @@ class OverlayDebugDialog(QDialog):
 
 
 class DocumentTab(QWidget):
-    """Tek bir belge sekmesi — kaynak bilgisi + PDF görüntüleyici."""
+    """Tek bir belge sekmesi — belge görünümü + kompakt sağ işlem çubuğu."""
     
     zoom_changed = Signal(int)
+    page_changed = Signal(int, int, bool)  # current_page, total_pages, has_multi_visual
     close_all_requested = Signal()
     
     def __init__(self, session: DocumentSession, parent=None, package=None):
@@ -325,21 +397,23 @@ class DocumentTab(QWidget):
         self._pdf_print_finished_callback = None
         self._web_ready = False
         self._pending_web_print = None
-        self._setup_ui()
-        # EML Dosyaları (.eml veya Ekli İletiler) - İmza kartı değilse
+        # EML Dosyaları (.eml veya Ekli İletiler) - _setup_ui() ÖNCESİNDE kategoriyi belirle
         if not self.session.is_sig_card and (self.session.category == 'eml' or self.session.file_path.lower().endswith('.eml')):
+            from html import escape as html_escape
             try:
                 import email
                 from email import policy
                 with open(self.session.file_path, 'rb') as f:
                     msg = email.message_from_binary_file(f, policy=policy.default)
-                # Header bilgilerini çek
-                from_str = msg.get('from', 'Belirsiz')
-                to_str = msg.get('to', 'Belirsiz')
-                subj_str = msg.get('subject', 'Konu Yok')
+                # Header bilgilerini çek ve HTML escape uygula
+                from_str = html_escape(str(msg.get('from', 'Belirsiz')))
+                to_str = html_escape(str(msg.get('to', 'Belirsiz')))
+                subj_str = html_escape(str(msg.get('subject', 'Konu Yok')))
                 from ..utils.file_utils import format_eyp_date
                 date_str = format_eyp_date(str(msg.get('date', '')))
-                if date_str == "—" or not date_str: date_str = "Belirsiz"
+                if date_str == "—" or not date_str:
+                    date_str = "Belirsiz"
+                date_str = html_escape(date_str)
                 
                 header_html = f"""
                 <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 15px; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0; margin-bottom: 20px;">
@@ -354,21 +428,18 @@ class DocumentTab(QWidget):
                 
                 body = msg.get_body(preferencelist=('html', 'plain'))
                 if body:
-                    self.session.category = 'html' # Header eklediğimiz için artık her zaman HTML modunda gösterelim
+                    self.session.category = 'html'
                     content = body.get_content()
                     if body.get_content_type() == 'text/plain':
-                        # Plain text'i HTML'e çevir
-                        content = f"<pre style='font-family:inherit; white-space: pre-wrap;'>{content}</pre>"
-                    
+                        content = f"<pre style='font-family:inherit; white-space: pre-wrap;'>{html_escape(content)}</pre>"
                     self.session._text_content = header_html + content
                 else:
+                    self.session.category = 'html'
                     self.session._text_content = header_html + "<p style='padding:20px; color:#64748b;'>Bu iletide görüntülenebilir bir metin içeriği bulunamadı.</p>"
             except Exception as e:
+                self.session.category = 'text'
                 self.session._text_content = f"İleti okuma hatası: {str(e)}"
-            
-            # Kategori güncellemesi is_text, is_pdf vb. özelliklerini otomatik yansıtır
-            self.session.category = 'html' if self.session.is_html else 'text'
-            
+        self._setup_ui()
         self._load_content()
     
     def _setup_ui(self):
@@ -391,15 +462,10 @@ class DocumentTab(QWidget):
         content_layout.addWidget(self.doc_area, 1) # Belge alanı esner
 
         if self.session.is_visual:
-            # Görsel / PDF Görüntüleyici
+            # Görsel / PDF Görüntüleyici (sayfa navigasyonu artık alt durum çubuğunda)
             self.pdf_view = PDFGraphicsView()
             self.pdf_view.zoom_changed.connect(self.zoom_changed.emit)
             self.doc_layout.addWidget(self.pdf_view)
-            
-            # ── Alt: Sayfa navigasyonu (çok sayfalı PDF'ler için) ──
-            if self.session.has_multiple_pages:
-                nav_bar = self._create_page_nav()
-                self.doc_layout.addWidget(nav_bar)
         elif self.session.is_xml or self.session.is_text or self.session.is_html or self.session.is_signature or self.session.is_udf or self.session.is_sig_card:
             self.web_view = None
             self.text_view = None
@@ -414,10 +480,21 @@ class DocumentTab(QWidget):
                     self.web_view.loadStarted.connect(self._on_web_load_started)
                     self.web_view.loadFinished.connect(self._on_web_load_finished)
                     
+                    # Modern tarayıcı User-Agent ve WebEngine ayarları
+                    profile = self.web_view.page().profile()
+                    profile.setHttpUserAgent(
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    )
+
                     # Yerel içerikten dış HTTPS resimlerine / kaynaklarına erişimi aç
                     settings = self.web_view.settings()
                     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
                     settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+                    settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, True)
                     
                     # Sağ tık menüsü Türkçeleştirme için sinyal/event bağlantısı
                     self.web_view.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
@@ -461,199 +538,106 @@ class DocumentTab(QWidget):
         content_layout.addWidget(side_panel)
 
     def _create_action_panel(self) -> QWidget:
-        """Belge işlemleri için dikey yan panel (Yazdır, Dışa Aktar, UDF Araçları)."""
+        """TIF PORT standardında 46 px kompakt sağ işlem çubuğu (yalnızca ikon + tooltip)."""
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtGui import QIcon, QPixmap
+        from ..utils.paths import assets_dir
+
         panel = QWidget()
         panel.setObjectName("udfSidePanel")
-        panel.setFixedWidth(85)
-        
+        panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        panel.setFixedWidth(46)
+
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(5, 15, 5, 15)
-        layout.setSpacing(22)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        layout.setContentsMargins(6, 8, 6, 8)
+        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
 
-        label_style = "color: #475569; font-size: 11px; font-weight: bold;"
-
-        # 0. Tümünü Kapat (Sadece birden fazla sekme varsa anlamlı ama her zaman gösterilebilir)
-        close_all_container = QWidget()
-        close_all_layout = QVBoxLayout(close_all_container)
-        close_all_layout.setContentsMargins(0, 0, 0, 0)
-        close_all_layout.setSpacing(4)
-
-        close_all_btn = QPushButton()
-        close_all_btn.setFixedSize(48, 48)
-        close_all_btn.setIcon(get_icon("x-circle", "#DC2626", 24))
-        close_all_btn.setIconSize(QSize(24, 24))
-        close_all_btn.setObjectName("udfSideButton")
-        close_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_all_btn.clicked.connect(self.close_all_requested.emit)
-        close_all_layout.addWidget(close_all_btn, alignment=Qt.AlignmentFlag.AlignCenter)
-
-        close_all_label = QLabel("Tümünü\nKapat")
-        close_all_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        close_all_label.setStyleSheet(label_style)
-        close_all_layout.addWidget(close_all_label)
-
-        layout.addWidget(close_all_container)
-
-        # 1. Yazdır
-        print_container = QWidget()
-        print_layout = QVBoxLayout(print_container)
-        print_layout.setContentsMargins(0, 0, 0, 0)
-        print_layout.setSpacing(4)
-        
-        print_btn = QPushButton()
-        print_btn.setFixedSize(48, 48)
-        print_btn.setIcon(get_icon("printer", "#475569", 24))
-        print_btn.setIconSize(QSize(24, 24))
-        print_btn.setObjectName("udfSideButton")
-        print_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        
-        from PySide6.QtWidgets import QApplication
+        c = ThemeManager.instance().colors
         main_win = next((w for w in QApplication.topLevelWidgets() if hasattr(w, '_print_current')), None)
-        if main_win:
-            print_btn.clicked.connect(main_win._print_current)
-            
-        print_layout.addWidget(print_btn, alignment=Qt.AlignmentFlag.AlignCenter)
-        
-        print_label = QLabel("Yazdır")
-        print_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        print_label.setStyleSheet(label_style)
-        print_layout.addWidget(print_label)
-        
-        layout.addWidget(print_container)
 
-        # 2. Dışa Aktar (Tüm tipler için)
-        export_container = QWidget()
-        export_layout = QVBoxLayout(export_container)
-        export_layout.setContentsMargins(0, 0, 0, 0)
-        export_layout.setSpacing(4)
+        def _make_action_btn(icon_name: str, tooltip: str, color_key: str = "TEXT_MAIN", object_name: str = "udfSideButton") -> QPushButton:
+            btn = QPushButton()
+            btn.setObjectName(object_name)
+            btn.setFixedSize(34, 34)
+            btn.setIcon(get_icon(icon_name, c[color_key], 18))
+            btn.setIconSize(QSize(18, 18))
+            btn.setToolTip(tooltip)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            return btn
 
-        export_btn = QPushButton()
-        export_btn.setFixedSize(48, 48)
-        export_btn.setIcon(get_icon("download", "#475569", 24))
-        export_btn.setIconSize(QSize(24, 24))
-        export_btn.setObjectName("udfSideButton")
-        export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        if main_win:
-            export_btn.clicked.connect(main_win._export_all)
+        # 1. Yazdır (yazdırılabilir belge türlerinde)
+        if self.session.is_visual or self.session.is_html or self.session.is_text or self.session.is_xml or self.session.is_udf or self.session.is_sig_card:
+            self._print_btn = _make_action_btn("printer", "Yazdır (Ctrl+P)", "ACCENT")
+            if main_win:
+                self._print_btn.clicked.connect(main_win._print_current)
+            layout.addWidget(self._print_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        export_layout.addWidget(export_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        # 2. Dışa Aktar (paket varsa)
+        if self.package is not None:
+            self._export_btn = _make_action_btn("download", "Paketi Dışa Aktar (Ctrl+E)", "ACCENT")
+            if main_win:
+                self._export_btn.clicked.connect(main_win._export_all)
+            layout.addWidget(self._export_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        export_label = QLabel("Dışa\nAktar")
-        export_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        export_label.setStyleSheet(label_style)
-        export_layout.addWidget(export_label)
+        # 3. Dosya Yolunu Kopyala (gerçek dosyalarda; sanal imza kartında gizli)
+        if not self.session.is_sig_card and self.session.file_path:
+            self._copy_path_btn = _make_action_btn("copy", "Dosya Yolunu Kopyala", "TEXT_MAIN")
+            self._copy_path_btn.clicked.connect(self._copy_source_path)
+            layout.addWidget(self._copy_path_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        layout.addWidget(export_container)
-
-        # 3. UDF'e Özel Araçlar
+        # 4. UDF'e Özel Araçlar
         if self.session.is_udf:
-            # Yolu Kopyala
-            copy_container = QWidget()
-            copy_layout = QVBoxLayout(copy_container)
-            copy_layout.setContentsMargins(0, 0, 0, 0)
-            copy_layout.setSpacing(4)
-            
-            copy_btn = QPushButton()
-            copy_btn.setFixedSize(48, 48)
-            copy_btn.setIcon(get_icon("copy", "#475569", 24))
-            copy_btn.setIconSize(QSize(24, 24))
-            copy_btn.setObjectName("udfSideButton")
-            copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            copy_btn.clicked.connect(self._copy_source_path)
-            copy_layout.addWidget(copy_btn, alignment=Qt.AlignmentFlag.AlignCenter)
-            
-            copy_label = QLabel("Yolu\nKopyala")
-            copy_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            copy_label.setStyleSheet(label_style)
-            copy_layout.addWidget(copy_label)
-            
-            layout.addWidget(copy_container)
-
-            # Uyap Editör ile Aç
-            open_container = QWidget()
-            open_layout = QVBoxLayout(open_container)
-            open_layout.setContentsMargins(0, 0, 0, 0)
-            open_layout.setSpacing(4)
-
-            open_btn = QPushButton()
-            open_btn.setFixedSize(48, 48)
-            from PySide6.QtGui import QIcon, QPixmap
-            from ..utils.paths import assets_dir
+            self._open_btn = QPushButton()
+            self._open_btn.setObjectName("udfSideButton")
+            self._open_btn.setFixedSize(34, 34)
+            self._open_btn.setToolTip("UYAP Editör ile Aç")
+            self._open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             pix = QPixmap(str(assets_dir() / "UDF_file_icon.png"))
             if not pix.isNull():
-                open_btn.setIcon(QIcon(pix))
-                open_btn.setIconSize(QSize(32, 32))
+                self._open_btn.setIcon(QIcon(pix.scaled(20, 20, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)))
+                self._open_btn.setIconSize(QSize(20, 20))
+                self._open_btn._is_pixmap_icon = True
             else:
-                open_btn.setIcon(get_icon("external-link", "#475569", 24))
-                open_btn.setIconSize(QSize(24, 24))
+                self._open_btn.setIcon(get_icon("external-link", c["TEXT_MAIN"], 18))
+                self._open_btn.setIconSize(QSize(18, 18))
+            self._open_btn.clicked.connect(self._open_external)
+            layout.addWidget(self._open_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-            open_btn.setObjectName("udfSideButton")
-            open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            open_btn.clicked.connect(self._open_external)
-            open_layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+            self._copy_html_btn = _make_action_btn("code", "HTML Kodunu Kopyala", "ACCENT")
+            self._copy_html_btn.clicked.connect(self._copy_udf_html)
+            layout.addWidget(self._copy_html_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-            open_label = QLabel("Uyap Editör\nile Aç")
-            open_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            open_label.setStyleSheet(label_style)
-            open_layout.addWidget(open_label)
-
-            layout.addWidget(open_container)
-
-            # 3b. HTML Kopyala (Geçici - İstek Üzerine)
-            copy_html_container = QWidget()
-            copy_html_layout = QVBoxLayout(copy_html_container)
-            copy_html_layout.setContentsMargins(0, 0, 0, 0)
-            copy_html_layout.setSpacing(4)
-
-            copy_html_btn = QPushButton()
-            copy_html_btn.setFixedSize(48, 48)
-            copy_html_btn.setIcon(get_icon("code", "#2563EB", 24))
-            copy_html_btn.setIconSize(QSize(24, 24))
-            copy_html_btn.setObjectName("udfSideButton")
-            copy_html_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            copy_html_btn.clicked.connect(self._copy_udf_html)
-            copy_html_layout.addWidget(copy_html_btn, alignment=Qt.AlignmentFlag.AlignCenter)
-
-            copy_html_label = QLabel("HTML\nKopyala")
-            copy_html_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            copy_html_label.setStyleSheet(label_style)
-            copy_html_layout.addWidget(copy_html_label)
-
-            layout.addWidget(copy_html_container)
-
-        # 4. PDF için Adobe Acrobat
+        # 5. PDF için Adobe Acrobat / Harici Uygulama ile Aç
         if self.session.is_pdf:
-            adobe_container = QWidget()
-            adobe_layout = QVBoxLayout(adobe_container)
-            adobe_layout.setContentsMargins(0, 0, 0, 0)
-            adobe_layout.setSpacing(4)
-
-            adobe_btn = QPushButton()
-            adobe_btn.setFixedSize(48, 48)
-            from PySide6.QtGui import QIcon, QPixmap
-            from ..utils.paths import assets_dir
+            self._adobe_btn = QPushButton()
+            self._adobe_btn.setObjectName("udfSideButton")
+            self._adobe_btn.setFixedSize(34, 34)
+            self._adobe_btn.setToolTip("Adobe Acrobat ile Aç")
+            self._adobe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             pix = QPixmap(str(assets_dir() / "PDF_file_icon.svg.png"))
             if not pix.isNull():
-                adobe_btn.setIcon(QIcon(pix))
-                adobe_btn.setIconSize(QSize(32, 32))
+                self._adobe_btn.setIcon(QIcon(pix.scaled(20, 20, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)))
+                self._adobe_btn.setIconSize(QSize(20, 20))
+                self._adobe_btn._is_pixmap_icon = True
             else:
-                adobe_btn.setIcon(get_icon("file-text", "#DC2626", 24))
-                adobe_btn.setIconSize(QSize(24, 24))
-            
-            adobe_btn.setObjectName("udfSideButton")
-            adobe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            adobe_btn.clicked.connect(self._open_external)
-            adobe_layout.addWidget(adobe_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+                self._adobe_btn.setIcon(get_icon("external-link", c["ERROR"], 18))
+                self._adobe_btn.setIconSize(QSize(18, 18))
+            self._adobe_btn.clicked.connect(self._open_external)
+            layout.addWidget(self._adobe_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-            adobe_label = QLabel("Adobe Acrobat\nile Aç")
-            adobe_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            adobe_label.setStyleSheet(label_style)
-            adobe_layout.addWidget(adobe_label)
-
-            layout.addWidget(adobe_container)
-
+        # Alt bölümde ayrılmış Tümünü Kapat
         layout.addStretch()
+
+        sep = QFrame()
+        sep.setObjectName("sidePanelDivider")
+        sep.setFixedSize(24, 1)
+        layout.addWidget(sep, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        self._close_all_btn = _make_action_btn("x", "Tüm Sekmeleri Kapat", "ERROR", "udfSideCloseBtn")
+        self._close_all_btn.clicked.connect(self.close_all_requested.emit)
+        layout.addWidget(self._close_all_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
         return panel
     
     def _copy_udf_html(self):
@@ -690,7 +674,7 @@ class DocumentTab(QWidget):
         menu.exec(sender.mapToGlobal(pos))
 
     def _inject_webengine_fallback_banner(self, html_text: str) -> str:
-        """QtWebEngine yoksa (QTextBrowser fallback) UDF gÃ¶rÃ¼nÃ¼m farkÄ±nÄ± kÄ±saca belirt."""
+        """QtWebEngine yoksa (QTextBrowser fallback) UDF görünüm farkını kısaca belirt."""
         if not getattr(self, "_html_fallback_mode", False):
             return html_text
 
@@ -698,14 +682,14 @@ class DocumentTab(QWidget):
             '<div style="max-width:840px;margin:10px auto 0;padding:8px 12px;'
             'box-sizing:border-box;border-left:4px solid #0f172a;'
             'background:#f8fafc;color:#0f172a;font:12px Segoe UI, Arial, sans-serif;">'
-            'Not: Bu bilgisayarda QtWebEngine bulunamadÄ±ÄŸÄ± iÃ§in UDF gÃ¶rÃ¼nÃ¼mÃ¼ basitleÅŸtirilmiÅŸ modda gÃ¶steriliyor.'
+            'Not: Bu bilgisayarda QtWebEngine bulunamadığı için UDF görünümü basitleştirilmiş modda gösteriliyor.'
             '</div>'
         )
 
         try:
             import re
             if "<body" in html_text.lower():
-                return re.sub(r'(<body[^>]*>)', r'\\1\\n' + banner, html_text, count=1, flags=re.IGNORECASE)
+                return re.sub(r'(<body[^>]*>)', r'\1\n' + banner, html_text, count=1, flags=re.IGNORECASE)
         except Exception:
             pass
         return banner + html_text
@@ -719,12 +703,13 @@ class DocumentTab(QWidget):
             
             # Print (Yazdırma) işlemi için Metadata Başlığını HTML'ye enjekte et
             if self.package and self.package.metadata:
+                from html import escape as html_escape
                 meta = self.package.metadata
-                sender_str = meta.sender or "Belirsiz"
-                recv_str = meta.receiver or "Belirsiz"
-                subj_str = meta.subject or "(Konu Yok)"
+                sender_str = html_escape(meta.sender or "Belirsiz")
+                recv_str = html_escape(meta.receiver or "Belirsiz")
+                subj_str = html_escape(meta.subject or "(Konu Yok)")
                 from ..utils.file_utils import format_eyp_date
-                date_str = format_eyp_date(meta.date) if meta.date else "Belirsiz"
+                date_str = html_escape(format_eyp_date(meta.date) if meta.date else "Belirsiz")
                 
                 header_html = f"""
                 <style>
@@ -951,12 +936,11 @@ class DocumentTab(QWidget):
         pixmap = self.session.get_current_pixmap()
         if pixmap:
             self.pdf_view.set_pixmap(pixmap)
-            
-            # Sayfa bilgisini güncelle
-            if hasattr(self, 'page_label'):
-                self.page_label.setText(
-                    f"Sayfa {self.session.current_page + 1} / {self.session.total_pages}"
-                )
+            self.page_changed.emit(
+                self.session.current_page,
+                self.session.total_pages,
+                self.session.is_visual and self.session.has_multiple_pages,
+            )
     
     def _create_page_nav(self) -> QWidget:
         """Sayfa navigasyon barı."""
@@ -1080,6 +1064,44 @@ class DocumentTab(QWidget):
                 font.setPointSize(size)
             self.text_view.setFont(font)
     
+    def fit_to_screen(self):
+        """Aktif belgeyi ekrana / %100 görünümüne sığdırır."""
+        if hasattr(self, "pdf_view"):
+            self.pdf_view.fit_to_width()
+        elif hasattr(self, "web_view") and self.web_view:
+            self.web_view.setZoomFactor(1.0)
+            self.zoom_changed.emit(100)
+        elif hasattr(self, "text_view"):
+            font = self.text_view.font()
+            font.setPointSize(10)
+            self.text_view.setFont(font)
+            self.zoom_changed.emit(100)
+
+    def refresh_theme(self, c: dict):
+        """Tema değiştiğinde yan panel ikonlarını ve açık imza kartını günceller."""
+        if hasattr(self, "_close_all_btn"):
+            self._close_all_btn.setIcon(get_icon("x", c["ERROR"], 18))
+        if hasattr(self, "_print_btn"):
+            self._print_btn.setIcon(get_icon("printer", c["ACCENT"], 18))
+        if hasattr(self, "_export_btn"):
+            self._export_btn.setIcon(get_icon("download", c["ACCENT"], 18))
+        if hasattr(self, "_copy_path_btn"):
+            self._copy_path_btn.setIcon(get_icon("copy", c["TEXT_MAIN"], 18))
+        if hasattr(self, "_copy_html_btn"):
+            self._copy_html_btn.setIcon(get_icon("code", c["ACCENT"], 18))
+        if hasattr(self, "_open_btn") and not getattr(self._open_btn, "_is_pixmap_icon", False):
+            self._open_btn.setIcon(get_icon("external-link", c["TEXT_MAIN"], 18))
+        if hasattr(self, "_adobe_btn") and not getattr(self._adobe_btn, "_is_pixmap_icon", False):
+            self._adobe_btn.setIcon(get_icon("external-link", c["ERROR"], 18))
+        if hasattr(self, "pdf_view") and self.pdf_view:
+            self.pdf_view.update_theme()
+        if self.session.is_sig_card:
+            if hasattr(self, "web_view") and self.web_view:
+                self._web_ready = False
+                self.web_view.setHtml(self.session.get_signature_card_html())
+            elif hasattr(self, "text_view") and self.text_view:
+                self.text_view.setHtml(self.session.get_signature_card_html())
+
     def cleanup(self):
         """Kaynakları temizler."""
         if hasattr(self, 'pdf_view'):
@@ -1088,15 +1110,20 @@ class DocumentTab(QWidget):
 
 
 class ViewerPanel(QWidget):
-    """Sekmeli belge görüntüleyici panel."""
+    """Sekmeli belge görüntüleyici panel (sekme şeridi üst çalışma çubuğunda birleştirilmiştir)."""
     
     zoom_changed = Signal(int)
     tab_count_changed = Signal(int)
-    package_focus_changed = Signal(object) # EYPPackage
+    package_focus_changed = Signal(object)   # EYPPackage
+    tab_added = Signal(str, str, str)        # title, tooltip, icon_name
+    tab_removed = Signal(int)                # index
+    current_tab_changed = Signal(int)        # index
+    page_info_changed = Signal(int, int, bool)  # current_page, total_pages, visible
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("viewerPanel")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._sessions: dict[int, DocumentSession] = {}
         self._setup_ui()
     
@@ -1105,124 +1132,171 @@ class ViewerPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         
-        # Sekme widget'ı
+        # İç sekme yığını — görsel sekme çubuğu üst Toolbar'a taşındı
         self.tab_widget = QTabWidget()
         self.tab_widget.setObjectName("viewerTabs")
-        self.tab_widget.setTabsClosable(True)
-        self.tab_widget.setMovable(True)
         self.tab_widget.setDocumentMode(True)
-        self.tab_widget.tabCloseRequested.connect(self._close_tab)
+        self.tab_widget.tabBar().hide()
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
         
         layout.addWidget(self.tab_widget)
+
+    def _build_tab_title_and_tooltip(self, session: DocumentSession, package: EYPPackage) -> tuple[str, str, str]:
+        """Açıklayıcı, çoklu paketlerde ayırt edilebilir sekme başlığı, tam tooltip ve ikon üretir."""
+        from pathlib import Path
+
+        pkg_stem = Path(package.file_name).stem if (package and package.file_name) else ""
+        doc_no = (package.metadata.document_no or "").strip() if (package and package.metadata) else ""
+        pkg_tag = doc_no if doc_no else pkg_stem
+        if len(pkg_tag) > 22:
+            pkg_tag = pkg_tag[:20] + "…"
+
+        if session.is_sig_card:
+            title = f"İmza • {pkg_tag}" if pkg_tag else "İmza ve Mühür"
+            tooltip = f"Paraf, İmza ve Mühür Bilgileri\nPaket: {package.file_name}" if package else "Paraf, İmza ve Mühür"
+            return title, tooltip, "shield"
+
+        is_main = bool(package and package.main_document and session.file_path == package.main_document.path)
+        if is_main:
+            if package.package_type == "eyp":
+                title = f"Üst Yazı • {pkg_tag}" if pkg_tag else "Üst Yazı"
+                tooltip = f"Üst Yazı ({session.file_name})\nPaket: {package.file_name}"
+                return title, tooltip, "file-text"
+            if package.package_type in ("kep", "eml"):
+                title = f"İleti • {pkg_tag}" if pkg_tag else "İleti Metni"
+                tooltip = f"İleti Metni ({session.file_name})\nPaket: {package.file_name}"
+                return title, tooltip, "mail"
+
+        # Normal ek veya tekil UDF
+        base_name = session.file_name or session.tab_title
+        # Aynı isimde başka paketten açık sekme varsa paket etiketi ekle
+        duplicate_name = False
+        for i in range(self.tab_widget.count()):
+            existing = self.tab_widget.widget(i)
+            if isinstance(existing, DocumentTab) and existing.session.file_name == base_name and existing.package is not package:
+                duplicate_name = True
+                break
+        title = f"{base_name} ({pkg_tag})" if (duplicate_name and pkg_tag) else base_name
+        tooltip = f"{base_name}\nPaket: {package.file_name}" if (package and package.file_name and package.file_name != base_name) else base_name
+        icon_name = "lock" if session.is_udf else ("image" if session.is_image else "file-text")
+        return title, tooltip, icon_name
     
     def open_document(self, attachment: EYPAttachment, package: EYPPackage) -> int:
         """
-        Belgeyi yeni sekmede açar.
-        
-        Returns:
-            Sekme indeksi
+        Belgeyi yeni sekmede açar veya zaten açıksa öne getirir.
         """
-        # Zaten açık mı kontrol et (Aynı dosya yolu VE aynı paket olmalı)
         for tab_idx in range(self.tab_widget.count()):
             tab = self.tab_widget.widget(tab_idx)
-            if isinstance(tab, DocumentTab):
-                # Sanal dosyalar (__SIGNATURE_CARD__ gibi) benzersiz yol (path) içerdiği için
-                # sadece yol kontrolü yapmak hem hızlı hem de sub-paketler için yeterlidir.
-                if tab.session.file_path == attachment.path:
-                    self.tab_widget.setCurrentIndex(tab_idx)
-                    return tab_idx
+            if isinstance(tab, DocumentTab) and tab.session.file_path == attachment.path:
+                self.tab_widget.setCurrentIndex(tab_idx)
+                self.current_tab_changed.emit(tab_idx)
+                return tab_idx
         
-        # Yeni oturum oluştur
         session = DocumentSession(attachment, package)
-        
-        # Yeni sekme oluştur
         doc_tab = DocumentTab(session, package=package)
         doc_tab.zoom_changed.connect(self.zoom_changed.emit)
+        doc_tab.page_changed.connect(self._on_doc_page_changed)
         doc_tab.close_all_requested.connect(self.close_all_tabs)
         
-        # Sekme başlığı ve ikon
-        tab_title = session.tab_title
-        icon = get_icon("file-text", "#475569", 16)
-        tab_index = self.tab_widget.addTab(doc_tab, icon, tab_title)
+        tab_title, tab_tooltip, icon_name = self._build_tab_title_and_tooltip(session, package)
+        tab_index = self.tab_widget.addTab(doc_tab, tab_title)
+        self.tab_added.emit(tab_title, tab_tooltip, icon_name)
 
-        # ── GARANTİ KAPATMA BUTONU (Kod ile Manuel Ekleme) ──
-        close_btn = QPushButton("✕") # Kalın çarpı işareti
-        close_btn.setFixedSize(20, 20)
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.setStyleSheet("""
-            QPushButton {
-                border: none;
-                background: transparent;
-                color: #000000;
-                font-size: 14px;
-                font-weight: bold;
-                margin-right: 8px;
-                padding: 0px;
-            }
-            QPushButton:hover {
-                background-color: #F1F5F9;
-                border-radius: 4px;
-                color: #EF4444; /* Hover'da kırmızımsı (opsiyonel ama şık) */
-            }
-        """)
-        # Widget referansı üzerinden kapatma (Index kaymasına karşı güvenli)
-        close_btn.clicked.connect(lambda: self._close_tab(self.tab_widget.indexOf(doc_tab)))
-        
-        # Butonu sekmeye yerleştir
-        self.tab_widget.tabBar().setTabButton(tab_index, QTabBar.ButtonPosition.RightSide, close_btn)
-        
-        # Aktif sekme yap
         self.tab_widget.setCurrentIndex(tab_index)
         self.tab_count_changed.emit(self.tab_widget.count())
-        
+        self._emit_page_info_for_tab(doc_tab)
         return tab_index
+
+    def _on_doc_page_changed(self, current_page: int, total_pages: int, visible: bool):
+        if self.sender() is self.tab_widget.currentWidget():
+            self.page_info_changed.emit(current_page, total_pages, visible)
+
+    def _emit_page_info_for_tab(self, tab):
+        if isinstance(tab, DocumentTab) and tab.session.is_visual and tab.session.has_multiple_pages:
+            self.page_info_changed.emit(tab.session.current_page, tab.session.total_pages, True)
+        else:
+            self.page_info_changed.emit(0, 0, False)
+
+    def select_tab(self, index: int):
+        if 0 <= index < self.tab_widget.count():
+            self.tab_widget.setCurrentIndex(index)
+
+    def move_tab(self, from_index: int, to_index: int):
+        """Üst sekme çubuğunda sürükleme sonrası iç sekme sırasını eşler."""
+        if from_index == to_index:
+            return
+        if 0 <= from_index < self.tab_widget.count() and 0 <= to_index < self.tab_widget.count():
+            self.tab_widget.tabBar().moveTab(from_index, to_index)
     
     def _close_tab(self, index: int):
         """Sekmeyi kapatır."""
+        if not (0 <= index < self.tab_widget.count()):
+            return
         tab = self.tab_widget.widget(index)
         if isinstance(tab, DocumentTab):
             tab.cleanup()
         
         self.tab_widget.removeTab(index)
+        self.tab_removed.emit(index)
         self.tab_count_changed.emit(self.tab_widget.count())
     
     def _on_tab_changed(self, index: int):
         """Aktif sekme değiştiğinde."""
+        self.current_tab_changed.emit(index)
         tab = self.tab_widget.widget(index)
         if isinstance(tab, DocumentTab):
-            # Aktif sekmeye ait paketi sinyal ile bildir (Metadata panelini güncellemek için)
             if tab.package:
                 self.package_focus_changed.emit(tab.package)
-            
-            # Zoom'u senkronize et (Eğer PDF ise)
+            self._emit_page_info_for_tab(tab)
             if hasattr(tab, 'pdf_view'):
-                pass
-        elif index == -1:
-            # Tüm sekmeler kapandı
+                tab.pdf_view._emit_zoom()
+        else:
             self.package_focus_changed.emit(None)
+            self.page_info_changed.emit(0, 0, False)
+
+    def go_first_page(self):
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab._go_first()
+
+    def go_prev_page(self):
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab._go_prev()
+
+    def go_next_page(self):
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab._go_next()
+
+    def go_last_page(self):
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab._go_last()
     
-    def close_all_tabs(self):
-        """Tüm sekmeleri onay alarak kapatır."""
+    def close_all_tabs(self, confirm: bool = True):
+        """Tüm sekmeleri kapatır (isteğe bağlı onay diyaloğu ile)."""
         if self.tab_widget.count() == 0:
             return
-            
-        from PySide6.QtWidgets import QMessageBox
-        msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Tümünü Kapat")
-        msg_box.setText("Tüm açık sekmeleri kapatmak istediğinize emin misiniz?")
-        msg_box.setIcon(QMessageBox.Icon.Question)
-        
-        # Butonları Türkçeleştirme
-        yes_button = msg_box.addButton("Evet", QMessageBox.ButtonRole.YesRole)
-        no_button = msg_box.addButton("Hayır", QMessageBox.ButtonRole.NoRole)
-        msg_box.setDefaultButton(no_button)
-        
-        msg_box.exec()
-        
-        if msg_box.clickedButton() == yes_button:
-            while self.tab_widget.count() > 0:
-                self._close_tab(0)
+
+        if confirm:
+            from PySide6.QtWidgets import QMessageBox
+            msg_box = QMessageBox(self)
+            msg_box.setWindowTitle("Tümünü Kapat")
+            msg_box.setText("Tüm açık sekmeleri kapatmak istediğinize emin misiniz?")
+            msg_box.setIcon(QMessageBox.Icon.Question)
+
+            # Butonları Türkçeleştirme
+            yes_button = msg_box.addButton("Evet", QMessageBox.ButtonRole.YesRole)
+            no_button = msg_box.addButton("Hayır", QMessageBox.ButtonRole.NoRole)
+            msg_box.setDefaultButton(no_button)
+
+            msg_box.exec()
+            if msg_box.clickedButton() != yes_button:
+                return
+
+        while self.tab_widget.count() > 0:
+            self._close_tab(0)
     
     def get_current_session(self) -> Optional[DocumentSession]:
         """Aktif sekmenin oturumunu döndürür."""
@@ -1236,6 +1310,20 @@ class ViewerPanel(QWidget):
         tab = self.tab_widget.currentWidget()
         if isinstance(tab, DocumentTab):
             tab.set_zoom(percent)
+
+    def fit_to_screen(self):
+        """Aktif sekmeyi ekrana sığdırır."""
+        tab = self.tab_widget.currentWidget()
+        if isinstance(tab, DocumentTab):
+            tab.fit_to_screen()
+
+    def refresh_theme(self):
+        """Tema değiştiğinde tüm açık sekmelerin ikonlarını günceller."""
+        c = ThemeManager.instance().colors
+        for i in range(self.tab_widget.count()):
+            tab = self.tab_widget.widget(i)
+            if isinstance(tab, DocumentTab):
+                tab.refresh_theme(c)
     
     @property
     def has_tabs(self) -> bool:

@@ -13,6 +13,7 @@ from PySide6.QtGui import QFont, QDragEnterEvent, QDropEvent, QPixmap, QPainter,
 
 from ..utils.lucide_icons import get_icon, get_pixmap
 from ..utils.paths import assets_dir
+from ..utils.theme_manager import ThemeManager
 
 
 class WelcomePanel(QWidget):
@@ -32,18 +33,10 @@ class WelcomePanel(QWidget):
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.setSpacing(24)
         
-        # ── Ana başlık (Orantı düzeltildi: 120px) ──
-        title = QLabel("EYP PORT")
+        # ── Ana başlık ──
+        title = QLabel("EYP Port")
         title.setObjectName("welcomeTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet("""
-            QLabel {
-                font-size: 58px;
-                font-weight: 800;
-                color: #1F2937;
-                font-family: 'Segoe UI', sans-serif;
-            }
-        """)
         layout.addWidget(title)
         layout.addSpacing(10)
 
@@ -57,9 +50,16 @@ class WelcomePanel(QWidget):
         
         if not pix.isNull():
             size = 300 # Biraz daha belirgin olması için boyutu artırdık
+            dpr = max(2.0, self.devicePixelRatioF())
+            phys = int(round(size * dpr))
             if icon_path == str(home_logo_path):
-                # Yeni logo 3D ve şeffaf olduğu için direkt ölçeklendiriyoruz
-                target = pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                # Yeni logo 3D ve şeffaf olduğu için HiDPI-keskin ölçeklendiriyoruz
+                target = pix.scaled(
+                    phys, phys,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                target.setDevicePixelRatio(dpr)
             else:
                 # Eski logo için yuvarlatma ve kırpma mantığını koruyoruz
                 w, h = pix.width(), pix.height()
@@ -67,64 +67,40 @@ class WelcomePanel(QWidget):
                 cx, cy = w // 2, h // 2
                 pix = pix.copy(cx - crop_size // 2, cy - crop_size // 2, crop_size, crop_size)
                 
-                target = QPixmap(size, size)
+                target = QPixmap(phys, phys)
                 target.fill(Qt.GlobalColor.transparent)
                 painter = QPainter(target)
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
                 path = QPainterPath()
-                radius = size * 0.18
-                path.addRoundedRect(0, 0, size, size, radius, radius)
+                radius = phys * 0.18
+                path.addRoundedRect(0, 0, phys, phys, radius, radius)
                 painter.setClipPath(path)
-                painter.drawPixmap(0, 0, pix.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+                painter.drawPixmap(0, 0, pix.scaled(phys, phys, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
                 painter.end()
+                target.setDevicePixelRatio(dpr)
             
             icon_label.setPixmap(target)
         else:
-            icon_label.setPixmap(get_pixmap("upload-cloud", "#94A3B8", 80))
+            dim_color = ThemeManager.instance().colors["TEXT_DIM"]
+            icon_label.setPixmap(get_pixmap("upload-cloud", dim_color, 80))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(icon_label)
         
-        # ── Alt başlık (Orantı düzeltildi: 20px) ──
+        # ── Alt başlık ──
         subtitle = QLabel("E-Yazışma Paketlerini (EYP), e-posta iletilerini (EML) ve KEP iletilerini (EML)\ngörüntüleyin; eklerini inceleyin, yazdırın ve dışa aktarın.")
         subtitle.setObjectName("welcomeSubtitle")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        subtitle.setStyleSheet("""
-            QLabel {
-                font-size: 14px;
-                color: #4B5563;
-                line-height: 1.5;
-                font-family: 'Segoe UI', sans-serif;
-            }
-        """)
         layout.addWidget(subtitle)
         
         # ── Boşluk ──
         layout.addSpacing(20)
         
-        # ── Dosya Seç butonu (Boyutlar %30 küçültüldü) ──
+        # ── Dosya Seç butonu ──
         self.browse_btn = QPushButton("   Bir Dosya veya Paket Seçin")
         self.browse_btn.setIcon(get_icon("folder-open", "#FFFFFF", 20))
         self.browse_btn.setObjectName("browseButton")
         self.browse_btn.setFixedSize(240, 50)
         self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.browse_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #558BFF;
-                color: white;
-                font-size: 14px;
-                font-weight: bold;
-                font-family: 'Segoe UI', sans-serif;
-                border-radius: 10px;
-                border: none;
-                padding: 0 15px;
-            }
-            QPushButton:hover {
-                background-color: #427BFF;
-            }
-            QPushButton:pressed {
-                background-color: #356EFF;
-            }
-        """)
         self.browse_btn.clicked.connect(self.file_browse_requested.emit)
         layout.addWidget(self.browse_btn, alignment=Qt.AlignmentFlag.AlignCenter)
     
@@ -133,7 +109,7 @@ class WelcomePanel(QWidget):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 path = url.toLocalFile().lower()
-                if path.endswith(('.eyp', '.zip', '.udf', '.tif', '.tiff')):
+                if path.endswith(('.eyp', '.eml', '.imz', '.zip', '.udf', '.tif', '.tiff')):
                     event.acceptProposedAction()
                     self.setProperty("dragOver", True)
                     self.style().polish(self)
@@ -150,6 +126,6 @@ class WelcomePanel(QWidget):
         
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith(('.eyp', '.zip', '.udf', '.tif', '.tiff')):
+            if path.lower().endswith(('.eyp', '.eml', '.imz', '.zip', '.udf', '.tif', '.tiff')):
                 self.file_dropped.emit(path)
                 return

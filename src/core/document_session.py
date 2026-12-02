@@ -8,6 +8,7 @@ Her açık sekme için bir DocumentSession örneği.
 import os
 import io
 import re
+import json
 import string
 import struct
 import math
@@ -42,6 +43,7 @@ class UDFRenderContext:
     list_continuation_left_indent: float = 0.0
     current_section_tag: str = ""
     current_section_start_page: int = 1
+    data_fields: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -161,306 +163,646 @@ class DocumentSession:
         return self.total_pages > 1
     
     def get_signature_card_html(self, for_print: bool = False) -> str:
-        """EYP paketi imza, paraf ve mühür bilgilerini içeren birleşik kart görünümü."""
+        """
+        EYP / KEP paketi imza, mühür, kurum ve dosya özeti doğrulama raporu.
+        TIF PORT tasarım standardına uygun, açık/koyu tema destekli ve yalnızca
+        gerçekleştirilen teknik kontrolleri dürüstçe raporlar.
+        """
         if not self.package or not self.package.metadata:
             return self._wrap_html_pre("Üstveri bulunamadı.")
-            
+
+        from ..utils.theme_manager import ThemeManager
+
         meta = self.package.metadata
-        
-        # --- Veri Hazırlama ---
-        
-        # 1. Hazırlayan (XML'den)
-        preparer = meta.preparer_name
-        p_title = meta.preparer_title or ""
-        p_tckn = meta.preparer_tckn or ""
-        
-        if not preparer or preparer == "Belirtilmedi":
-            preparer = meta.sender or "Belirtilmedi"
+        tm = ThemeManager.instance()
+        is_dark = tm.is_dark and not for_print
+        c = tm.colors
 
-        # 2. İmzalayanlar (Önce Sertifikalar, sonra XML)
-        signers_html = ""
-        actual_signers = meta.signer_certs if meta.signer_certs else []
-        
-        if not actual_signers and meta.signer_name:
-            # XML'den gelen tekil imzacı (fallback)
-            actual_signers = [{"name": meta.signer_name, "title": meta.signer_title, "serial": "", "issuer": "", "valid_to": "", "date": meta.date}]
+        # Renk paleti (Açık / Koyu tema uyumlu)
+        bg_page = "#FFFFFF" if for_print else c["BG_WORKSPACE"]
+        bg_card = "#FFFFFF" if for_print else c["BG_CARD"]
+        bg_header = "#F8FAFC" if (for_print or not is_dark) else "#162033"
+        bg_subtle = "#F8FAFC" if (for_print or not is_dark) else "#162033"
+        border_col = "#E2E8F0" if (for_print or not is_dark) else "#334155"
+        text_main = "#1E293B" if (for_print or not is_dark) else "#F1F5F9"
+        text_muted = "#64748B" if (for_print or not is_dark) else "#94A3B8"
+        navy_col = "#192A48" if (for_print or not is_dark) else "#E2E8F0"
+        accent_col = "#234A83" if (for_print or not is_dark) else "#60A5FA"
+        accent_soft = "#EDF3FF" if (for_print or not is_dark) else "#1E3A5F"
+        ok_fg = "#065F46" if not is_dark else "#34D399"
+        ok_bg = "#ECFDF5" if not is_dark else "#064E3B"
+        ok_bd = "#A7F3D0" if not is_dark else "#065F46"
+        err_fg = "#991B1B" if not is_dark else "#F87171"
+        err_bg = "#FEF2F2" if not is_dark else "#450A0A"
+        err_bd = "#FECACA" if not is_dark else "#7F1D1D"
+        neu_fg = "#475569" if not is_dark else "#CBD5E1"
+        neu_bg = "#F1F5F9" if not is_dark else "#334155"
+        neu_bd = "#CBD5E1" if not is_dark else "#475569"
 
-        for s in actual_signers:
-            s_name = s.get("name", "Bilinmiyor")
-            s_serial = s.get("serial", "")
-            s_issuer = s.get("issuer", "")
-            s_org = s.get("organization", "")
-            s_unit = s.get("unit", "")
-            s_date_raw = s.get("date", meta.date)
-            # Tarihi daha okunabilir yap (ISO formatından kurtar)
-            s_date = s_date_raw
-            if "T" in s_date_raw:
+        def _fmt_dt(raw: str) -> str:
+            val = (raw or "").strip()
+            if not val:
+                return ""
+            if "T" in val:
                 try:
-                    parts = s_date_raw.split("T")
-                    d_parts = parts[0].split("-")
-                    t_parts = parts[1].split(".")[0].split(":") # Saniyeden sonrasını (fraksiyonel) at
-                    s_date = f"{d_parts[2]}.{d_parts[1]}.{d_parts[0]} {t_parts[0]}:{t_parts[1]}:{t_parts[2]}"
-                except Exception: pass
-            
-            # Eğer sertifika varsa title'ı ordan çekmeye çalış (EYP 2.0'da sertifika CN'si tam isimdir)
-            s_title = s.get("title") or meta.signer_title or ""
-            
-            # Kurum ve Birim bilgilerini başlığın altına ekle
-            org_unit_html = ""
+                    date_part, time_part = val.split("T", 1)
+                    y, m, d = date_part.split("-")[:3]
+                    hms = time_part.split(".")[0].split("+")[0].split("Z")[0]
+                    return f"{d}.{m}.{y} {hms}"
+                except Exception:
+                    return val
+            return val
+
+        # ── 1. Elektronik İmza Bilgileri ──
+        actual_signers = list(meta.signer_certs) if meta.signer_certs else []
+        if not actual_signers and meta.signer_name:
+            actual_signers = [{
+                "name": meta.signer_name,
+                "title": meta.signer_title,
+                "serial": "",
+                "issuer": "",
+                "organization": "",
+                "unit": "",
+                "date": meta.date,
+            }]
+
+        signers_blocks = []
+        for s in actual_signers:
+            s_name = (s.get("name") or "Bilinmiyor").strip()
+            s_title = (s.get("title") or meta.signer_title or "").strip()
+            s_serial = (s.get("serial") or "").strip()
+            s_issuer = (s.get("issuer") or "").strip()
+            s_org = (s.get("organization") or "").strip()
+            s_unit = (s.get("unit") or "").strip()
+            s_date = _fmt_dt(s.get("date") or meta.date or "")
+
+            details = []
+            if s_title:
+                details.append(("Unvan", s_title))
             if s_org:
-                org_unit_html += f'<div class="sig-cert-info"><b>Kurum:</b> {escape(s_org)}</div>'
+                details.append(("Kurum", s_org))
             if s_unit:
-                org_unit_html += f'<div class="sig-cert-info"><b>Birim:</b> {escape(s_unit)}</div>'
+                details.append(("Birim", s_unit))
+            if s_issuer:
+                details.append(("Sertifika Makamı", s_issuer))
+            if s_serial:
+                details.append(("Sertifika Seri No", s_serial))
+            if s_date:
+                details.append(("Beyan Edilen İmza Zamanı", s_date))
 
-            signers_html += f"""
-            <div class="sig-row">
-                <div class="sig-details">
-                    <div class="sig-name">{escape(s_name)}</div>
-                    <div class="sig-meta">{escape(s_title)} {f"| Sertifika: {s_serial}" if s_serial else ""}</div>
-                    {org_unit_html}
-                    {f'<div class="sig-cert-info"><b>Makam/Sağlayıcı:</b> {escape(s_issuer)}</div>' if s_issuer else ""}
-                    <div class="sig-date-badge"><b>İmza Zamanı:</b> {escape(s_date)}</div>
-                </div>
-            </div>
-            """
-        
-        if not signers_html:
-            signers_html = '<div style="color: #94a3b8; font-size: 13px; padding: 10px;">İmza kaydı bulunamadı.</div>'
+            rows_html = "".join(
+                f'<div class="kv-row"><span class="kv-label">{escape(k)}</span>'
+                f'<span class="kv-val">{escape(v)}</span></div>'
+                for k, v in details
+            )
+            signers_blocks.append(
+                f'<div class="entity-block">'
+                f'<div class="entity-name">{escape(s_name)}</div>'
+                f'{rows_html}'
+                f'</div>'
+            )
 
-        # 3. Mühürleyenler (Sertifikalardan)
-        sealer_html = ""
+        signers_html = (
+            "".join(signers_blocks)
+            if signers_blocks
+            else '<div class="empty-note">Elektronik imza kaydı bulunamadı.</div>'
+        )
+
+        # ── 2. Elektronik Mühür Bilgileri ──
+        sealer_blocks = []
         if meta.sealer_certs:
             for m in meta.sealer_certs:
-                m_name = m.get("name", "Bilinmiyor")
-                m_serial = m.get("serial", "")
-                m_issuer = m.get("issuer", "")
-                m_org = m.get("organization", "")
-                m_unit = m.get("unit", "")
-                
-                m_org_unit_html = ""
+                m_name = (m.get("name") or "Bilinmiyor").strip()
+                m_serial = (m.get("serial") or "").strip()
+                m_issuer = (m.get("issuer") or "").strip()
+                m_org = (m.get("organization") or "").strip()
+                m_unit = (m.get("unit") or "").strip()
+
+                details = []
                 if m_org:
-                    m_org_unit_html += f'<div class="sig-cert-info"><b>Kurum:</b> {escape(m_org)}</div>'
+                    details.append(("Kurum", m_org))
                 if m_unit:
-                    m_org_unit_html += f'<div class="sig-cert-info"><b>Birim:</b> {escape(m_unit)}</div>'
+                    details.append(("Birim", m_unit))
+                if m_issuer:
+                    details.append(("Sertifika Makamı", m_issuer))
+                if m_serial:
+                    details.append(("Sertifika Seri No", m_serial))
 
-                sealer_html += f"""
-                <div class="sig-row">
-                    <div class="sig-details">
-                        <div class="sig-name">{escape(m_name)}</div>
-                        <div class="sig-meta">Kurumsal Mühür (CAdES-A) | Seri: {m_serial}</div>
-                        {m_org_unit_html}
-                        <div class="sig-cert-info"><b>Doğrulayıcı:</b> {escape(m_issuer)}</div>
-                    </div>
-                </div>
-                """
+                rows_html = "".join(
+                    f'<div class="kv-row"><span class="kv-label">{escape(k)}</span>'
+                    f'<span class="kv-val">{escape(v)}</span></div>'
+                    for k, v in details
+                )
+                sealer_blocks.append(
+                    f'<div class="entity-block">'
+                    f'<div class="entity-name">{escape(m_name)}</div>'
+                    f'{rows_html}'
+                    f'</div>'
+                )
         else:
-            # Fallback to metadata sealer name or sender
-            sealer_name = meta.sealer_name or meta.sender
+            sealer_name = (meta.sealer_name or "").strip()
             if sealer_name and sealer_name != "Belirtilmedi":
-                sealer_html = f"""
-                <div class="sig-row">
-                    <div class="sig-details">
-                        <div class="sig-name">{escape(sealer_name)}</div>
-                        <div class="sig-meta">Elektronik Mühür Bilgisi (XML)</div>
-                    </div>
-                </div>
-                """
-            else:
-                sealer_html = '<div style="color: #94a3b8; font-size: 13px; padding: 10px;">Mühür bilgisi bulunamadı.</div>'
+                sealer_blocks.append(
+                    f'<div class="entity-block">'
+                    f'<div class="entity-name">{escape(sealer_name)}</div>'
+                    f'<div class="kv-row"><span class="kv-label">Kaynak</span>'
+                    f'<span class="kv-val">Paket üstveri kaydı (XML)</span></div>'
+                    f'</div>'
+                )
 
-        # 4. Paraflayanlar (Sertifikalardan veya XML'den)
-        paraf_rows = ""
-        all_paraphers = meta.paraf_certs if meta.paraf_certs else []
-        
-        # XML'den gelenler varsa ve sertifika yoksa birleştir veya ekle
+        sealer_html = (
+            "".join(sealer_blocks)
+            if sealer_blocks
+            else '<div class="empty-note">Elektronik mühür bilgisi bulunamadı.</div>'
+        )
+
+        # ── 3. Paraflayanlar (varsa) ──
+        all_paraphers = list(meta.paraf_certs) if meta.paraf_certs else []
         if not all_paraphers and meta.paraphers:
             for p in meta.paraphers:
-                all_paraphers.append({"name": p.get("name"), "title": p.get("title"), "date": p.get("date"), "serial": ""})
+                all_paraphers.append({
+                    "name": p.get("name", ""),
+                    "title": p.get("title", ""),
+                    "date": p.get("date", ""),
+                    "serial": "",
+                })
 
+        paraf_section_html = ""
         if all_paraphers:
+            paraf_blocks = []
             for p in all_paraphers:
-                p_name = p.get("name", "Bilinmiyor")
-                p_t = p.get("title", "")
-                p_d = p.get("date", "")
-                p_s = p.get("serial", "")
-                paraf_rows += f"""
-                <div class="sig-row">
-                    <div class="sig-details">
-                        <div class="sig-name">{escape(p_name)}</div>
-                        <div class="sig-meta">{escape(p_t)} {f"| Seri: {p_s}" if p_s else ""}</div>
-                        {f'<div class="sig-date-badge"><b>Paraf Zamanı:</b> {escape(p_d)}</div>' if p_d else ''}
-                    </div>
-                </div>
-                """
-        else:
-             paraf_rows = '<div style="color: #94a3b8; font-size: 12px; padding: 10px;">Paraf kaydı bulunamadı.</div>'
+                p_name = (p.get("name") or "Bilinmiyor").strip()
+                p_title = (p.get("title") or "").strip()
+                p_date = _fmt_dt(p.get("date") or "")
+                p_serial = (p.get("serial") or "").strip()
 
-        # Teknik Doğrulama (Hash)
-        digest_rows = ""
+                p_details = []
+                if p_title:
+                    p_details.append(("Unvan", p_title))
+                if p_serial:
+                    p_details.append(("Seri No", p_serial))
+                if p_date:
+                    p_details.append(("Beyan Edilen Zaman", p_date))
+
+                p_rows = "".join(
+                    f'<div class="kv-row"><span class="kv-label">{escape(k)}</span>'
+                    f'<span class="kv-val">{escape(v)}</span></div>'
+                    for k, v in p_details
+                )
+                paraf_blocks.append(
+                    f'<div class="entity-block">'
+                    f'<div class="entity-name">{escape(p_name)}</div>'
+                    f'{p_rows}'
+                    f'</div>'
+                )
+            paraf_section_html = (
+                '<div class="section">'
+                '<div class="section-title">Belgedeki Paraflar</div>'
+                f'{"".join(paraf_blocks)}'
+                '</div>'
+            )
+
+        # ── 4. Paket ve Kurum Bilgileri ──
+        preparer = (meta.preparer_name or "").strip()
+        if not preparer or preparer == "Belirtilmedi":
+            preparer = (meta.sender or "").strip() or "Belirtilmedi"
+        if meta.preparer_title and meta.preparer_title.strip():
+            preparer = f"{preparer} ({meta.preparer_title.strip()})"
+
+        is_kep_or_eml = self.package.package_type in ("kep", "eml")
+        pkg_version = (
+            "KEP / EML"
+            if is_kep_or_eml
+            else (f"EYP {meta.version}" if meta.version else "EYP")
+        )
+        kep_val = (meta.kep_address or "").strip() or "Belirtilmedi"
+        detsis_val = (meta.sender_detsis or "").strip() or "Belirtilmedi"
+        sec_val = (meta.security_category or "").strip() or "Belirtilmedi"
+
+        pkg_rows = [
+            ("Belgeyi Hazırlayan", preparer),
+            ("KEP Adresi", kep_val),
+            ("DETSİS Numarası", detsis_val),
+            ("Güvenlik Derecesi", sec_val),
+            ("Paket Sürümü", pkg_version),
+        ]
+        pkg_rows_html = "".join(
+            f'<div class="kv-row"><span class="kv-label">{escape(k)}</span>'
+            f'<span class="kv-val">{escape(v)}</span></div>'
+            for k, v in pkg_rows
+        )
+
+        # ── 5. Dosya Özetleri (SHA-512) ──
+        digest_html = ""
         if meta.digests:
-            # Sadece önemli dosyaları göster (UstYazi, Ustveri, NihaiUstveri)
-            important_files = ["ustyazi", "ustveri", "nihaiustveri", "imzacades", "muhurcades", "parafimzacades"]
-            for file_name, digest in meta.digests.items():
-                if any(imp in file_name.lower() for imp in important_files):
-                    digest_rows += f'<div style="margin-bottom: 4px;"><b>{escape(file_name)}:</b> <span style="color: #0369a1;">{escape(digest[:16])}...{escape(digest[-16:])}</span></div>'
+            priority_tokens = ("ustyazi", "ustveri", "nihaiustveri", "imzacades", "muhurcades", "parafimzacades")
+
+            def _digest_sort_key(item):
+                fname = item[0].lower()
+                for idx, tok in enumerate(priority_tokens):
+                    if tok in fname:
+                        return (0, idx, fname)
+                return (1, 0, fname)
+
+            rows = []
+            for idx, (file_name, digest) in enumerate(sorted(meta.digests.items(), key=_digest_sort_key)):
+                digest_clean = (digest or "").strip()
+                if not digest_clean:
+                    continue
+                rows.append(
+                    f'<div class="digest-row">'
+                    f'<div class="digest-top">'
+                    f'<span class="digest-name">{escape(file_name)}</span>'
+                    f'<button type="button" class="copy-btn" onclick="copyDigest(\'dg_{idx}\', this)">Kopyala</button>'
+                    f'</div>'
+                    f'<div id="dg_{idx}" class="digest-hash">{escape(digest_clean)}</div>'
+                    f'</div>'
+                )
+            digest_html = (
+                "".join(rows)
+                if rows
+                else '<div class="empty-note">Özet bilgisi bulunamadı.</div>'
+            )
         else:
-            digest_rows = "Özet bilgi bulunamadı."
+            digest_html = '<div class="empty-note">Özet bilgisi bulunamadı.</div>'
 
-        # KEP bilgisi
-        kep = meta.kep_address or "Belirtilmedi"
+        # ── 6. Dürüst Doğrulama Göstergeleri (3 ayrı teknik kontrol) ──
+        has_any_sig = bool(actual_signers or meta.sealer_certs or all_paraphers)
+        has_any_cert = bool(meta.signer_certs or meta.sealer_certs or meta.paraf_certs)
+        status_lower = (self.package.signature_status or "").lower()
 
-        # CSS
-        css = """
-        body { margin: 0; padding: 14px; background: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif; color: #1e293b; }
-        .container { max-width: 800px; margin: 0 auto; }
-        .card { background: white; border-radius: 10px; border: 1px solid #e2e8f0; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.07); overflow: hidden; margin-bottom: 10px; }
-        
-        .card-header { background: #f8fafc; padding: 12px 14px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-        .header-main { display: flex; align-items: center; min-width: 0; flex: 1; }
-        .header-icon { width: 32px; height: 32px; background: #059669; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: white; margin-right: 10px; flex-shrink: 0; }
-        .header-text h2 { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
-        .header-text p { margin: 2px 0 0 0; font-size: 12px; color: #64748b; }
-        .header-meta { text-align: right; flex-shrink: 0; }
-        .verify-link { display: inline-block; margin-top: 6px; color: #2563eb; font-size: 12px; font-weight: 700; text-decoration: none; border: 1px solid #bfdbfe; padding: 4px 10px; border-radius: 8px; background: white; }
-        
-        .section { padding: 11px 14px; border-bottom: 1px solid #f1f5f9; }
-        .section:last-child { border-bottom: none; }
-        .section-title { font-size: 10px; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
-        
-        .sig-row { display: flex; align-items: flex-start; margin-bottom: 8px; }
-        .sig-row:last-child { margin-bottom: 0; }
-        .sig-icon { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; margin-right: 9px; flex-shrink: 0; }
-        
-        .sig-icon.signer { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
-        .sig-icon.preparer { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-        .sig-icon.paraf { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; }
-        .sig-icon.sealer { background: #fffbeb; color: #d97706; border: 1px solid #fef3c7; }
-        
-        .sig-details { flex: 1; }
-        .sig-name { font-size: 14px; font-weight: 700; color: #1e293b; }
-        .sig-role { font-size: 11px; font-weight: 700; background: #f1f5f9; color: #475569; padding: 2px 8px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
-        .sig-meta { font-size: 12px; color: #64748b; margin-top: 2px; }
-        .sig-date-badge { font-size: 11px; color: #475569; background: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 6px; display: inline-block; margin-top: 8px; }
-        .sig-cert-info { font-size: 12px; color: #92400e; background: #fffbeb; padding: 6px 10px; border-radius: 6px; border: 1px solid #fef3c7; margin-top: 6px; }
-        
-        .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-        .info-item { background: #f8fafc; padding: 8px 10px; border-radius: 6px; border: 1px solid #f1f5f9; }
-        .info-label { font-size: 9px; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-bottom: 2px; }
-        .info-value { font-size: 12px; font-weight: 600; color: #334155; }
-        
-        .badge { display: inline-flex; align-items: center; padding: 4px 12px; border-radius: 9999px; font-size: 12px; font-weight: 600; }
-        .badge-success { background: #ecfdf5; color: #065f46; }
-        
-        @media print {
-            @page { margin: 15mm; }
-            body { background: white !important; padding: 0 !important; margin: 0 !important; }
-            .container { max-width: 100% !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
-            .card { border: 1px solid #e2e8f0 !important; box-shadow: none !important; border-radius: 0 !important; width: 100% !important; }
-            .verify-link { display: none !important; }
-            .badge { border: 1px solid #065f46; }
+        # (a) Kriptografik İmza Doğrulaması: Uygulama yalnızca metadata/sertifika okur
+        if has_any_sig:
+            sig_check_cls = "pill-neutral"
+            sig_check_txt = "Kontrol edilmedi (Salt okuma)"
+        else:
+            sig_check_cls = "pill-neutral"
+            sig_check_txt = "İmza kaydı bulunamadı"
+
+        # (b) Sertifika Doğrulaması: X.509 alanları okunur; güven zinciri/OCSP/CRL kontrol edilmez
+        if has_any_cert:
+            cert_check_cls = "pill-neutral"
+            cert_check_txt = "Bilgi okundu (Güven zinciri kontrol edilmedi)"
+        else:
+            cert_check_cls = "pill-neutral"
+            cert_check_txt = "Sertifika bulunamadı"
+
+        # (c) Dosya Bütünlüğü (SHA-512): Yalnızca paketozeti.xml hash kontrolü geçtiyse yeşil
+        if "uyuşmazlığ" in status_lower or "hata" in status_lower:
+            hash_check_cls = "pill-error"
+            hash_check_txt = "Uyuşmazlık tespit edildi"
+        elif (
+            self.package.package_type == "eyp"
+            and self.package.is_valid
+            and ("doğrulandı" in status_lower or "verified" in status_lower)
+        ):
+            hash_check_cls = "pill-ok"
+            hash_check_txt = "Doğrulandı"
+        else:
+            hash_check_cls = "pill-neutral"
+            hash_check_txt = "Kontrol edilmedi"
+
+        card_subtitle = (
+            f"KEP / E-Posta İletisi • {escape(self.package.file_name)}"
+            if is_kep_or_eml
+            else f"{escape(pkg_version)} • {escape(self.package.file_name)}"
+        )
+
+        verify_link_html = ""
+        if meta.verification_url:
+            verify_link_html = (
+                f'<a class="verify-link" href="{escape(meta.verification_url)}">'
+                f'e-Devlet Belge Doğrulama</a>'
+            )
+
+        css = f"""
+        * {{ box-sizing: border-box; }}
+        body {{
+            margin: 0;
+            padding: 16px;
+            background: {bg_page};
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            font-size: 13px;
+            line-height: 1.45;
+            color: {text_main};
+        }}
+        .report-wrap {{
+            max-width: 780px;
+            margin: 0 auto;
+        }}
+        .card {{
+            background: {bg_card};
+            border: 1px solid {border_col};
+            border-radius: 6px;
+            overflow: hidden;
+        }}
+        .card-header {{
+            background: {bg_header};
+            padding: 14px 16px;
+            border-bottom: 1px solid {border_col};
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }}
+        .header-left {{
+            min-width: 0;
+            flex: 1;
+        }}
+        .header-title {{
+            margin: 0;
+            font-size: 15px;
+            font-weight: 700;
+            color: {navy_col};
+        }}
+        .header-sub {{
+            margin: 2px 0 0 0;
+            font-size: 12px;
+            color: {text_muted};
+            word-break: break-word;
+        }}
+        .verify-link {{
+            display: inline-block;
+            color: {accent_col};
+            background: {accent_soft};
+            border: 1px solid {border_col};
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            text-decoration: none;
+            white-space: nowrap;
+        }}
+        .verify-link:hover {{
+            text-decoration: underline;
+        }}
+        .status-strip {{
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            padding: 12px 16px;
+            border-bottom: 1px solid {border_col};
+            background: {bg_card};
+        }}
+        .status-cell {{
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 8px 10px;
+            background: {bg_subtle};
+            border: 1px solid {border_col};
+            border-radius: 6px;
+        }}
+        .status-label {{
+            font-size: 11px;
+            font-weight: 600;
+            color: {text_muted};
+        }}
+        .pill {{
+            display: inline-block;
+            align-self: flex-start;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 4px;
+            border: 1px solid transparent;
+        }}
+        .pill-ok {{
+            background: {ok_bg};
+            color: {ok_fg};
+            border-color: {ok_bd};
+        }}
+        .pill-error {{
+            background: {err_bg};
+            color: {err_fg};
+            border-color: {err_bd};
+        }}
+        .pill-neutral {{
+            background: {neu_bg};
+            color: {neu_fg};
+            border-color: {neu_bd};
+        }}
+        .section {{
+            padding: 12px 16px;
+            border-bottom: 1px solid {border_col};
+        }}
+        .section:last-child {{
+            border-bottom: none;
+        }}
+        .section-title {{
+            font-size: 13px;
+            font-weight: 700;
+            color: {navy_col};
+            margin: 0 0 8px 0;
+        }}
+        .entity-block {{
+            padding: 6px 0;
+            border-bottom: 1px solid {border_col};
+        }}
+        .entity-block:first-of-type {{
+            padding-top: 0;
+        }}
+        .entity-block:last-of-type {{
+            border-bottom: none;
+            padding-bottom: 0;
+        }}
+        .entity-name {{
+            font-size: 13px;
+            font-weight: 600;
+            color: {text_main};
+            margin-bottom: 4px;
+        }}
+        .kv-row {{
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+            padding: 3px 0;
+        }}
+        .kv-label {{
+            width: 175px;
+            flex-shrink: 0;
+            font-size: 12px;
+            color: {text_muted};
+        }}
+        .kv-val {{
+            flex: 1;
+            min-width: 0;
+            font-size: 12px;
+            color: {text_main};
+            word-break: break-word;
+            user-select: text;
+        }}
+        .empty-note {{
+            font-size: 12px;
+            color: {text_muted};
+            padding: 2px 0;
+        }}
+        .digest-row {{
+            padding: 6px 0;
+            border-bottom: 1px solid {border_col};
+        }}
+        .digest-row:first-child {{
+            padding-top: 0;
+        }}
+        .digest-row:last-child {{
+            border-bottom: none;
+            padding-bottom: 0;
+        }}
+        .digest-top {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 3px;
+        }}
+        .digest-name {{
+            font-size: 12px;
+            font-weight: 600;
+            color: {text_main};
+            word-break: break-all;
+        }}
+        .copy-btn {{
+            background: {bg_subtle};
+            color: {accent_col};
+            border: 1px solid {border_col};
+            border-radius: 4px;
+            padding: 2px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+        }}
+        .copy-btn:hover {{
+            background: {accent_soft};
+        }}
+        .digest-hash {{
+            font-family: 'Cascadia Mono', 'Consolas', monospace;
+            font-size: 11px;
+            color: {text_muted};
+            word-break: break-all;
+            user-select: all;
+            line-height: 1.4;
+        }}
+        .disclaimer {{
+            padding: 10px 16px;
+            background: {bg_subtle};
+            border-top: 1px solid {border_col};
+            font-size: 11px;
+            color: {text_muted};
+        }}
+        @media (max-width: 640px) {{
+            .status-strip {{ grid-template-columns: 1fr; }}
+            .kv-row {{ flex-direction: column; gap: 2px; }}
+            .kv-label {{ width: auto; }}
+        }}
+        @media print {{
+            @page {{ margin: 14mm; }}
+            body {{ background: #FFFFFF !important; padding: 0 !important; }}
+            .report-wrap {{ max-width: 100% !important; }}
+            .card {{ border: 1px solid #CBD5E1 !important; border-radius: 0 !important; }}
+            .verify-link, .copy-btn {{ display: none !important; }}
+        }}
+        """
+
+        copy_script = """
+        <script>
+        function copyDigest(id, btn) {
+            var el = document.getElementById(id);
+            if (!el) return;
+            var txt = el.innerText || el.textContent || "";
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(txt).then(function() {
+                    var orig = btn.innerText;
+                    btn.innerText = "Kopyalandı";
+                    setTimeout(function() { btn.innerText = orig; }, 1400);
+                });
+            } else {
+                var ta = document.createElement("textarea");
+                ta.value = txt;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+                var orig = btn.innerText;
+                btn.innerText = "Kopyalandı";
+                setTimeout(function() { btn.innerText = orig; }, 1400);
+            }
         }
+        </script>
         """
-        
-        shield_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>'
-        
-        html = f"""
-        <!DOCTYPE html>
-        <html lang="tr">
-        <head>
-            <meta charset="utf-8">
-            <style>{css}</style>
-        </head>
-        <body>
-            <div class="container">
-                <div class="card">
-                    <div class="card-header">
-                        <div class="header-main">
-                            <div class="header-icon">{shield_svg}</div>
-                            <div class="header-text">
-                                <h2>Belgedeki İmza ve Mühür bilgileri</h2>
-                                <p>E-Yazışma Paketi (EYP 2.0) Detayları</p>
-                            </div>
-                        </div>
-                        <div class="header-meta">
-                            <div class="badge badge-success">✓ Bu belge elektronik olarak imzalanmış ve bütünlüğü doğrulanmıştır.</div>
-                            {f'<div><a class="verify-link" href="{escape(meta.verification_url)}">Belgeyi Doğrula (e-Devlet)</a></div>' if meta.verification_url else ""}
-                        </div>
-                    </div>
-                    
-                    <!-- İmzalayan Yetkililer -->
-                    <div class="section">
-                        <div class="section-title">Belgeyi İmzalayan</div>
-                        {signers_html}
-                    </div>
 
-                    <!-- Kurum Mührü -->
-                    <div class="section">
-                        <div class="section-title">Elektronik Mühür</div>
-                        {sealer_html}
-                    </div>
-                    
-                    <!-- Paraflayanlar -->
-                    {f"""
-                    <div class="section">
-                        <div class="section-title">Belgedeki Paraflar</div>
-                        {paraf_rows}
-                    </div>
-                    """ if all_paraphers else ""}
-
-                    <!-- Hazırlayan -->
-                    <div class="section">
-                        <div class="section-title">Belgeyi Hazırlayan</div>
-                        <div class="sig-row">
-                            <div class="sig-details">
-                                <div class="sig-name">{escape(preparer)}</div>
-                                <div class="sig-meta">{escape(p_title)}</div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <!-- Teknik Bilgiler -->
-                    <div class="section">
-                        <div class="section-title">Teknik ve İletişim Bilgileri</div>
-                        <div class="info-grid">
-                            <div class="info-item">
-                                <div class="info-label">KEP Adresi</div>
-                                <div class="info-value">{escape(kep)}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">DETSİS No (KKK)</div>
-                                <div class="info-value">{escape(meta.sender_detsis or "Belirtilmedi")}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">Güvenlik Derecesi</div>
-                                <div class="info-value" style="color: {'#dc2626' if meta.security_category != 'YOK' else '#334155'}">{escape(meta.security_category)}</div>
-                            </div>
-                            <div class="info-item">
-                                <div class="info-label">Paket Versiyonu</div>
-                                <div class="info-value">{escape(meta.version)}</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Bütünlük Doğrulama -->
-                    <div class="section">
-                        <div class="section-title">Dosya Özetleri (SHA-512)</div>
-                        <div style="font-size: 11px; font-family: monospace; color: #64748b; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; overflow-x: auto;">
-                            {digest_rows}
-                        </div>
-                    </div>
+        html = f"""<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <style>{css}</style>
+    {copy_script}
+</head>
+<body>
+    <div class="report-wrap">
+        <div class="card">
+            <div class="card-header">
+                <div class="header-left">
+                    <h2 class="header-title">İmza ve Mühür Bilgileri</h2>
+                    <p class="header-sub">{card_subtitle}</p>
                 </div>
-                
+                {verify_link_html}
             </div>
-        </body>
-        </html>
-        """
+
+            <div class="status-strip">
+                <div class="status-cell">
+                    <span class="status-label">Elektronik İmza Doğrulaması</span>
+                    <span class="pill {sig_check_cls}">{escape(sig_check_txt)}</span>
+                </div>
+                <div class="status-cell">
+                    <span class="status-label">Sertifika Doğrulaması</span>
+                    <span class="pill {cert_check_cls}">{escape(cert_check_txt)}</span>
+                </div>
+                <div class="status-cell">
+                    <span class="status-label">Dosya Bütünlüğü (SHA-512)</span>
+                    <span class="pill {hash_check_cls}">{escape(hash_check_txt)}</span>
+                </div>
+            </div>
+
+            <div class="section">
+                <div class="section-title">Elektronik İmza</div>
+                {signers_html}
+            </div>
+
+            <div class="section">
+                <div class="section-title">Elektronik Mühür</div>
+                {sealer_html}
+            </div>
+
+            {paraf_section_html}
+
+            <div class="section">
+                <div class="section-title">Paket ve Kurum Bilgileri</div>
+                {pkg_rows_html}
+            </div>
+
+            <div class="section">
+                <div class="section-title">Dosya Özetleri (SHA-512)</div>
+                {digest_html}
+            </div>
+
+            <div class="disclaimer">
+                Not: EYP Port yalnızca paket içindeki üstveri, sertifika ve özet alanlarını okur; EYP paketlerinde
+                paketozeti.xml mevcutsa SHA-512 dosya bütünlüğünü kontrol eder. Kriptografik imza geçerliliği ve
+                sertifika güven zinciri doğrulaması yapılmaz.
+            </div>
+        </div>
+    </div>
+</body>
+</html>"""
         return html
     
-    def get_current_pixmap(self, dpi: int = 150) -> Optional[QPixmap]:
+    def get_current_pixmap(self, dpi: int = 192) -> Optional[QPixmap]:
         """Mevcut sayfanÄ±n pixmap'ini dÃ¶ndÃ¼rÃ¼r."""
         return self.get_page_pixmap(self.current_page, dpi)
     
-    def get_page_pixmap(self, page_index: int, dpi: int = 150) -> Optional[QPixmap]:
+    def get_page_pixmap(self, page_index: int, dpi: int = 192) -> Optional[QPixmap]:
         """
         Belirtilen sayfanÄ±n pixmap'ini dÃ¶ndÃ¼rÃ¼r.
         Ã–nbellek zinciri: cache â†’ renderer/image â†’ None
@@ -690,16 +1032,6 @@ class DocumentSession:
         lines.append(self._format_hex_dump(data[:256]))
 
         return "\n".join(lines)
-
-    def _wrap_html_pre(self, content: str) -> str:
-        """Metni <pre> içinde HTML olarak sarmalar."""
-        return f"""
-        <html>
-        <body style="font-family: monospace; padding: 20px; background-color: #ffffff; color: #1e293b;">
-            <pre style="white-space: pre-wrap; font-size: 13px; line-height: 1.5;">{escape(content)}</pre>
-        </body>
-        </html>
-        """
 
     def get_signature_html(self) -> str:
         """İmza dosyasını şık bir HTML kartı olarak döndürür."""
@@ -975,11 +1307,11 @@ class DocumentSession:
                             val = raw_val.decode("utf-8")
                             # Eğer UTF-8 olarak çözüldü ama içinde '' varsa veya anlamsızsa Latin-5 de denebilir
                             # Ama genellikle decode hatası verir.
-                        except UnicodeDecodeHata:
+                        except UnicodeDecodeError:
                             try:
                                 # 2. Windows-1254 (Turkish) dene
                                 val = raw_val.decode("cp1254")
-                            except UnicodeDecodeHata:
+                            except UnicodeDecodeError:
                                 # 3. Fallback
                                 val = raw_val.decode("latin-5", errors="replace")
                     
@@ -1400,7 +1732,14 @@ class DocumentSession:
         return f"{parse_warning or 'UDF iÃ§erik ayrÄ±ÅŸtÄ±rma uyarÄ±sÄ±'}\n\n{pretty_xml}"
 
     def _render_udf_document_html(self, root: ET.Element, context: UDFRenderContext) -> str:
-        """UDF XML yapÄ±sÄ±nÄ± yaklaÅŸÄ±k gÃ¶rsel HTML belgeye Ã§evirir."""
+        """
+        UDF XML yapısını UYAP Editör geometrisine uygun HTML belgeye çevirir:
+        - Format 1.7 <data> alan değerleri ve gömülü HTML tabloları
+        - Gerçek cetvel (TabSet) durakları (sol/sağ/orta hizalama + boş sekme sönümleme)
+        - Gerçek headerFOffset/footerFOffset ve dikey/yatay A4 geometrisi
+        - Chromium DOM ölçümlü taşmasız dinamik sayfalama + kesin 1/N sayfa numarası
+        """
+        context.data_fields = self._extract_udf_data_fields(root)
         page_style = self._extract_udf_page_style(root)
         page_background_html = self._render_udf_page_background(root, context)
         elements_root = root.find("./elements")
@@ -1412,125 +1751,80 @@ class DocumentSession:
         headers = elements_root.findall("./header")
         footers = elements_root.findall("./footer")
         validation_footer_html = self._render_udf_validation_footer(root, context)
-        has_validation_footer = bool(validation_footer_html)
-        base_content_height = self._estimate_udf_page_content_height(root, headers, footers)
-        flow_children = [child for child in elements_root if child.tag not in ("header", "footer")]
-        flow_estimates = [self._estimate_udf_element_height(child, context) for child in flow_children]
-        pages = [[]]
-        page_heights = [0.0]
-        for child_index, child in enumerate(flow_children):
-            estimated_height = flow_estimates[child_index]
-            if child.tag == "page-break":
-                pages.append([])
-                page_heights.append(0.0)
+        signature_page1_html = self._render_udf_signature_block(root, context)
+
+        # Header / Footer şablonları (startPage kurallarına uygun: sayfa 1 ve sayfa 2+)
+        header_p1_html = self._render_udf_page_section(headers, 1, context)
+        header_p2_html = self._render_udf_page_section(headers, 2, context)
+        footer_p1_html = self._render_udf_page_section(footers, 1, context)
+        footer_p2_html = self._render_udf_page_section(footers, 2, context)
+
+        # Sayfa numarası yalnızca footer kendi metnini içermiyorsa ayrı katmanda çizilir
+        footer_p1_plain = re.sub(r"<[^>]+>", "", footer_p1_html or "").strip()
+        footer_p2_plain = re.sub(r"<[^>]+>", "", footer_p2_html or "").strip()
+        page_num_cfg = self._extract_udf_page_number_config(footers)
+        if footer_p1_plain and footer_p2_plain:
+            page_num_cfg["enabled"] = False
+
+        # Tüm gövde akışını tahminle bölmeden sırayla üret
+        flow_html_parts: list[str] = []
+        for child in elements_root:
+            if child.tag in ("header", "footer"):
                 continue
-
-            page_content_height = self._udf_page_flow_height(
-                base_content_height,
-                len(pages),
-                headers,
-                footers,
-                has_validation_footer,
-            )
-            if pages[-1] and page_heights[-1] + estimated_height > page_content_height:
-                remaining_height = max(0.0, page_content_height - page_heights[-1])
-                split_parts = None
-                # Avoid orphaned tiny tail lines at page bottom; if less than ~2 lines remain,
-                # move whole paragraph to next page instead of forcing a split.
-                line_height = self._estimate_udf_line_height_px(child) if child.tag == "paragraph" else 0.0
-                if remaining_height >= (line_height * 2.2):
-                    split_parts = self._split_udf_paragraph_for_page(child, context, remaining_height)
-                if split_parts:
-                    first_part, remainder = split_parts
-                    rendered_first = self._render_udf_element(first_part, context)
-                    if rendered_first:
-                        pages[-1].append(rendered_first)
-                        page_heights[-1] += self._estimate_udf_element_height(first_part, context)
-
-                    child = remainder
-                    estimated_height = self._estimate_udf_element_height(child, context)
-                    next_page_height = self._udf_page_flow_height(
-                        base_content_height,
-                        len(pages) + 1,
-                        headers,
-                        footers,
-                        has_validation_footer,
-                    )
-                    while estimated_height > next_page_height:
-                        pages.append([])
-                        page_heights.append(0.0)
-                        next_page_height = self._udf_page_flow_height(
-                            base_content_height,
-                            len(pages),
-                            headers,
-                            footers,
-                            has_validation_footer,
-                        )
-                        split_parts = self._split_udf_paragraph_for_page(child, context, next_page_height)
-                        if not split_parts:
-                            break
-                        first_part, child = split_parts
-                        rendered_first = self._render_udf_element(first_part, context)
-                        if rendered_first:
-                            pages[-1].append(rendered_first)
-                            page_heights[-1] += self._estimate_udf_element_height(first_part, context)
-                        estimated_height = self._estimate_udf_element_height(child, context)
-                        next_page_height = self._udf_page_flow_height(
-                            base_content_height,
-                            len(pages) + 1,
-                            headers,
-                            footers,
-                            has_validation_footer,
-                        )
-
-                pages.append([])
-                page_heights.append(0.0)
-
+            if child.tag == "page-break":
+                flow_html_parts.append('<div class="udf-explicit-break"></div>')
+                continue
             rendered = self._render_udf_element(child, context)
-            if rendered:
-                pages[-1].append(rendered)
-                page_heights[-1] += estimated_height
+            if rendered == "__PAGE_BREAK__":
+                flow_html_parts.append('<div class="udf-explicit-break"></div>')
+            elif rendered:
+                flow_html_parts.append(rendered)
 
-        pages = [page for page in pages if page or headers or footers]
-        self.total_pages = max(1, len(pages))
-
-        if not pages:
+        if not flow_html_parts and not header_p1_html and not footer_p1_html:
             return self._wrap_html_pre(context.cdata_text or self.get_udf_content())
 
-        page_parts = []
-        for page_no, parts in enumerate(pages, start=1):
-            header_html = self._render_udf_page_section(headers, page_no, context)
-            footer_html = self._render_udf_page_section(footers, page_no, context)
-            footer_plain = re.sub(r"<[^>]+>", "", footer_html or "").strip()
-            page_number_html = ""
-            # Bazı UDF şablonları footer metninin içinde numarayı zaten içeriyor.
-            # Ayrı katman da üretince üst üste bindirme oluşuyor; bu durumda atla.
-            if not footer_plain:
-                page_number_html = self._render_udf_page_number_for_sections(
-                    footers,
-                    page_no,
-                    self.total_pages,
-                )
-            signature_html = (
-                self._render_udf_signature_block(root, context)
-                if page_no == 1
-                else ""
-            )
-            page_parts.append(
-                f'<section class="udf-page-wrap">'
-                f'<div class="udf-page" style="{page_style}">'
-                f'{page_background_html}'
-                f'{signature_html}'
-                f'{page_number_html}'
-                f'<header class="udf-header">{header_html}</header>'
-                f'<main class="udf-body-flow">{"".join(parts)}</main>'
-                f'{validation_footer_html}'
-                f'<footer class="udf-footer">{footer_html}</footer>'
-                f'</div>'
-                f'<div class="udf-page-separator"></div>'
-                f'</section>'
-            )
-        page_html = "".join(page_parts)
+        self.total_pages = 1
+        is_landscape = bool(getattr(self, "_udf_is_landscape", False))
+        page_w_mm = "297mm" if is_landscape else "210mm"
+        page_h_mm = "210mm" if is_landscape else "297mm"
+        orient_css = "landscape" if is_landscape else "portrait"
+
+        pad_top, pad_right, pad_bottom, pad_left = self._udf_padding_px
+        header_top_px = max(6.0, float(getattr(self, "_udf_header_offset_px", 26.0)))
+        footer_bot_px = max(8.0, float(getattr(self, "_udf_footer_offset_px", 26.0)))
+
+        # Sayfa şablon verilerini JS'e güvenli JSON olarak göm
+        pagination_cfg_json = json.dumps(
+            {
+                "pageStyle": page_style,
+                "pageBackgroundHtml": page_background_html,
+                "signaturePage1Html": signature_page1_html,
+                "headerP1Html": header_p1_html,
+                "headerP2Html": header_p2_html,
+                "footerP1Html": footer_p1_html,
+                "footerP2Html": footer_p2_html,
+                "validationFooterHtml": validation_footer_html,
+                "pageNumber": page_num_cfg,
+                "padTopPx": pad_top,
+                "padBottomPx": pad_bottom,
+                "headerTopPx": header_top_px,
+            },
+            ensure_ascii=False,
+        ).replace("</", "<\\/")
+
+        initial_page_html = (
+            f'<section class="udf-page-wrap">'
+            f'<div class="udf-page" style="{page_style}">'
+            f'{page_background_html}'
+            f'{signature_page1_html}'
+            f'<header class="udf-header">{header_p1_html}</header>'
+            f'<main class="udf-body-flow">{"".join(flow_html_parts)}</main>'
+            f'{validation_footer_html}'
+            f'<footer class="udf-footer">{footer_p1_html}</footer>'
+            f'</div>'
+            f'<div class="udf-page-separator"></div>'
+            f'</section>'
+        )
 
         return f"""<!DOCTYPE html>
 <html>
@@ -1539,39 +1833,25 @@ class DocumentSession:
   <style>
     body {{
       margin: 0;
-      background: #dfe8ef;
-      font-family: "Times New Roman", "Noto Serif", Georgia, serif;
+      background: #E8EDF3;
+      font-family: "Times New Roman", "Liberation Serif", Georgia, serif;
+      font-kerning: none;
+      font-variant-ligatures: none;
       color: #111;
     }}
     .udf-page-wrap {{
-      margin: 24px auto;
+      margin: 20px auto;
       width: fit-content;
     }}
     .udf-page {{
       background: #fff;
-      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
+      box-shadow: 0 4px 18px rgba(15, 23, 42, 0.12);
       box-sizing: border-box;
       position: relative;
       overflow: hidden;
     }}
-    @media print {{
-      body {{ background: white !important; margin: 0 !important; }}
-      .udf-page-wrap {{ 
-        margin: 0 !important; 
-        box-shadow: none !important; 
-        width: 100% !important; 
-        padding: 0 !important;
-        page-break-after: always !important;
-        break-after: page !important;
-      }}
-      .udf-page {{ 
-        box-shadow: none !important; 
-        margin: 0 !important; 
-        border: none !important; 
-      }}
-      .udf-page-separator {{ display: none !important; }}
-      .udf-page-watermark {{ opacity: 0.12 !important; }}
-      .udf-warning-banner {{ display: none !important; }}
+    .udf-explicit-break {{
+      display: none;
     }}
     .udf-page-background {{
       position: absolute;
@@ -1596,41 +1876,56 @@ class DocumentSession:
       user-select: none;
     }}
     .udf-header {{
-      width: 100%;
-      position: relative;
-      z-index: 1;
-      margin-bottom: 4px;
+      position: absolute;
+      top: {header_top_px:.0f}px;
+      left: {pad_left:.0f}px;
+      right: {pad_right:.0f}px;
+      z-index: 3;
+      pointer-events: none;
     }}
     .udf-footer {{
       position: absolute;
-      left: {self._udf_padding_px[3]:.0f}px;
-      right: {self._udf_padding_px[1]:.0f}px;
-      bottom: {max(8.0, self._udf_footer_offset_px):.0f}px;
+      left: {pad_left:.0f}px;
+      right: {pad_right:.0f}px;
+      bottom: {footer_bot_px:.0f}px;
       z-index: 5;
       pointer-events: none;
     }}
     .udf-page-number {{
-       z-index: 4;
-       pointer-events: none;
+      z-index: 4;
+      pointer-events: none;
     }}
     .udf-validation-footer {{
       position: absolute;
-      left: {self._udf_padding_px[3]:.0f}px;
-      right: {self._udf_padding_px[1]:.0f}px;
-      bottom: {max(6.0, self._udf_footer_offset_px * 0.35):.0f}px;
+      left: {pad_left:.0f}px;
+      right: {max(16.0, pad_right * 0.25):.0f}px;
+      bottom: {max(6.0, footer_bot_px * 0.35):.0f}px;
       z-index: 10;
       pointer-events: none;
       color: #333;
       font-size: 10px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
     }}
     .udf-validation-text {{
+      flex: 1;
+      min-width: 0;
       border-top: 1px solid #c9c9c9;
       padding-top: 2px;
-      font: 6.2pt "Times New Roman", serif;
+      font: 6.2pt "Times New Roman", "Liberation Serif", serif;
       line-height: 1.05;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: clip;
+    }}
+    .udf-validation-qr {{
+      width: 44px;
+      height: 44px;
+      flex: 0 0 44px;
+      display: block;
+      margin-bottom: -2px;
     }}
     .udf-validation-code {{
       font-weight: 700;
@@ -1642,7 +1937,9 @@ class DocumentSession:
       word-break: break-word;
       position: relative;
       z-index: 1;
-      font-family: "Times New Roman", serif; /* Enforce serif look */
+      font-family: "Times New Roman", "Liberation Serif", serif;
+      font-kerning: none;
+      font-variant-ligatures: none;
     }}
     .udf-body-flow {{
       position: relative;
@@ -1651,7 +1948,7 @@ class DocumentSession:
     .udf-table {{
       width: 100%;
       border-collapse: collapse;
-      margin: 10px 0 14px 0;
+      margin: 8px 0 12px 0;
       table-layout: fixed;
       position: relative;
       z-index: 1;
@@ -1661,6 +1958,23 @@ class DocumentSession:
       vertical-align: top;
       padding: 4px 6px;
     }}
+    .udf-data-html {{
+      display: block;
+      width: 100%;
+      margin: 8px 0;
+    }}
+    .udf-data-html table {{
+      width: 100%;
+      border-collapse: collapse;
+      border: none;
+      font-family: "Times New Roman", serif;
+      font-size: 11pt;
+    }}
+    .udf-data-html td {{
+      border: none;
+      vertical-align: top;
+      padding: 4px 8px;
+    }}
     .udf-image {{
       display: block;
       max-width: 100%;
@@ -1668,9 +1982,10 @@ class DocumentSession:
     }}
     .udf-tab {{
       display: inline-block;
-      width: 2.2em; /* Standart sekme genişliği */
+      width: 24px;
       text-decoration: inherit;
       white-space: pre;
+      vertical-align: baseline;
     }}
     .udf-list-marker {{
       display: inline-block;
@@ -1690,9 +2005,12 @@ class DocumentSession:
       overflow-wrap: normal;
     }}
     .udf-page-separator {{
-      height: 20px;
-      border-top: 2px dashed #9aa7b6;
-      margin: 12px 0 0 0;
+      height: 16px;
+      border-top: 1px dashed #94A3B8;
+      margin: 10px 0 0 0;
+    }}
+    .udf-page-wrap:last-of-type .udf-page-separator {{
+      display: none;
     }}
     .udf-signature-block {{
       position: absolute;
@@ -1728,92 +2046,472 @@ class DocumentSession:
       background: linear-gradient(#d94a32, #b91c1c);
       z-index: -1;
     }}
-    .udf-signature-seal::before {{
-      left: 6px;
-      transform: rotate(14deg);
-    }}
-    .udf-signature-seal::after {{
-      right: 6px;
-      transform: rotate(-14deg);
-    }}
+    .udf-signature-seal::before {{ left: 6px; transform: rotate(14deg); }}
+    .udf-signature-seal::after {{ right: 6px; transform: rotate(-14deg); }}
     @media print {{
       @page {{
-        size: A4 portrait;
+        size: A4 {orient_css};
         margin: 0;
       }}
       html,
       body {{
-        background: #fff;
-        margin: 0;
-        width: 210mm;
-        min-height: 297mm;
+        background: #fff !important;
+        margin: 0 !important;
+        width: {page_w_mm};
+        min-height: {page_h_mm};
       }}
       .udf-page-wrap {{
-        margin: 0;
-        width: 210mm;
-        height: 297mm;
-        break-after: page;
+        margin: 0 !important;
+        width: {page_w_mm} !important;
+        height: {page_h_mm} !important;
+        padding: 0 !important;
+        break-after: page !important;
+        page-break-after: always !important;
       }}
       .udf-page {{
-        width: 210mm !important;
-        min-height: 297mm !important;
-        height: 297mm !important;
-        box-shadow: none;
-        border-top: none;
+        width: {page_w_mm} !important;
+        min-height: {page_h_mm} !important;
+        height: {page_h_mm} !important;
+        box-shadow: none !important;
+        border: none !important;
         overflow: hidden;
         print-color-adjust: exact;
         -webkit-print-color-adjust: exact;
       }}
-      .udf-page-wrap:last-child {{
-        break-after: auto;
+      .udf-page-wrap:last-of-type {{
+        break-after: auto !important;
+        page-break-after: auto !important;
       }}
-      .udf-page-separator {{
+      .udf-page-separator,
+      .udf-warning-banner {{
         display: none !important;
       }}
+      .udf-page-watermark {{ opacity: 0.12 !important; }}
     }}
   </style>
 </head>
 <body>
-  {page_html}
+  <div id="udf-pages-root">{initial_page_html}</div>
   <script>
     (function() {{
-      const pages = Array.from(document.querySelectorAll('.udf-page'));
-      if (pages.length < 2) return;
+      const CFG = {pagination_cfg_json};
+      const DEFAULT_TAB_STEP_PX = 48; // 36pt @ 96dpi
 
-      const bodyOf = (page) => page.querySelector('.udf-body-flow');
-      const contentBottom = (flow) => {{
-        const last = flow && flow.lastElementChild;
-        if (!last || !flow) return flow ? flow.offsetTop : 0;
-        return last.offsetTop + last.offsetHeight;
-      }};
-      const pageBottomLimit = (page) => {{
-        let limit = page.clientHeight - 8;
-        const footer = page.querySelector('.udf-footer');
-        if (footer) {{
-          const footerText = footer.textContent ? footer.textContent.trim() : "";
-          if (footerText) {{
-            limit = Math.min(limit, footer.offsetTop - 2);
+      // ── 1. Gerçek Cetvel (TabSet) Motoru ──
+      function parseTabStops(attr) {{
+        if (!attr) return [];
+        const stops = [];
+        for (const item of attr.split(',')) {{
+          const parts = item.split(':');
+          const x = parseFloat(parts[0]);
+          const align = parseInt(parts[1] || '0', 10) || 0;
+          if (!isNaN(x) && x > 0) stops.push({{ x, align }});
+        }}
+        stops.sort((a, b) => a.x - b.x);
+        return stops;
+      }}
+
+      function hasVisibleContentAfter(tabEl, para) {{
+        let cur = tabEl.nextSibling;
+        while (cur) {{
+          if (cur.nodeType === 1) {{
+            if (!cur.classList.contains('udf-tab-marker')) {{
+              const txt = (cur.textContent || '').replace(/[\\s\\u00a0]/g, '');
+              if (txt.length > 0 || cur.querySelector('img,table')) return true;
+            }}
+          }} else if (cur.nodeType === 3) {{
+            if ((cur.textContent || '').replace(/[\\s\\u00a0]/g, '').length > 0) return true;
+          }}
+          cur = cur.nextSibling;
+        }}
+        return false;
+      }}
+
+      function measureSegmentWidth(tabEl) {{
+        let w = 0;
+        let cur = tabEl.nextSibling;
+        while (cur) {{
+          if (cur.nodeType === 1) {{
+            if (cur.classList.contains('udf-tab-marker')) break;
+            if (cur.tagName === 'BR') break;
+            const r = cur.getBoundingClientRect();
+            w += r.width;
+          }} else if (cur.nodeType === 3 && cur.textContent) {{
+            const range = document.createRange();
+            range.selectNodeContents(cur);
+            w += range.getBoundingClientRect().width;
+          }}
+          cur = cur.nextSibling;
+        }}
+        return w;
+      }}
+
+      function layoutParagraphTabs(para) {{
+        const tabs = para.querySelectorAll(':scope > .udf-tab-marker, :scope > span > .udf-tab-marker');
+        if (!tabs.length) return;
+        const stops = parseTabStops(para.getAttribute('data-tabset') || '');
+        const pRect = para.getBoundingClientRect();
+        const cs = getComputedStyle(para);
+        const padRight = parseFloat(cs.paddingRight) || 0;
+        // UYAP cetvelinin 0 noktası daima paragrafın sol kenarıdır (pRect.left);
+        // Hanging (paddingLeft + negatif textIndent) 1. satırın cetvel başlangıcını kaydırmaz!
+        const rulerOriginX = pRect.left;
+        const contentWidth = Math.max(80, pRect.width - padRight);
+
+        // Paragraf sonundaki boş sekmeleri sıfırla (34-61 ardışık \\t taşmasını önler)
+        for (let i = tabs.length - 1; i >= 0; i--) {{
+          if (!hasVisibleContentAfter(tabs[i], para)) {{
+            tabs[i].style.width = '0px';
+            tabs[i].style.display = 'none';
+          }} else {{
+            break;
           }}
         }}
-        const validation = page.querySelector('.udf-validation-footer');
-        if (validation) {{
-          limit = Math.min(limit, validation.offsetTop - 4);
+
+        for (let i = 0; i < tabs.length; i++) {{
+          const tab = tabs[i];
+          if (tab.style.display === 'none') continue;
+          tab.style.width = '0px';
+          const tRect = tab.getBoundingClientRect();
+          const curX = Math.max(0, tRect.left - rulerOriginX);
+
+          // Sonraki uygun durağı bul
+          let stop = null;
+          for (const s of stops) {{
+            if (s.x > curX + 2) {{
+              stop = s;
+              break;
+            }}
+          }}
+
+          let targetX;
+          let align = 0;
+          if (stop) {{
+            targetX = Math.min(stop.x, contentWidth - 4);
+            align = stop.align;
+          }} else {{
+            const nextStep = (Math.floor(curX / DEFAULT_TAB_STEP_PX) + 1) * DEFAULT_TAB_STEP_PX;
+            if (nextStep >= contentWidth - 16) {{
+              // Satır sonuna dayanan ardışık boş sekmeleri yeni satıra taşırma
+              const nextSib = tab.nextElementSibling;
+              if (nextSib && nextSib.classList.contains('udf-tab-marker')) {{
+                tab.style.width = '0px';
+                tab.style.display = 'none';
+                continue;
+              }}
+              tab.style.width = '8px';
+              continue;
+            }}
+            targetX = nextStep;
+          }}
+
+          let tabW = targetX - curX;
+          if (align === 2) {{
+            // Ortalanmış sekme (:2:)
+            const segW = measureSegmentWidth(tab);
+            tabW = Math.max(4, (targetX - segW / 2) - curX);
+          }} else if (align === 1) {{
+            // Sağa hizalı sekme (:1:)
+            const segW = measureSegmentWidth(tab);
+            tabW = Math.max(4, (targetX - segW) - curX);
+          }}
+
+          tabW = Math.max(4, Math.min(tabW, Math.max(4, contentWidth - curX - 2)));
+          tab.style.width = tabW.toFixed(1) + 'px';
+        }}
+      }}
+
+      function layoutAllTabs(rootEl) {{
+        const paras = rootEl.querySelectorAll('.udf-paragraph');
+        for (const p of paras) layoutParagraphTabs(p);
+      }}
+
+      // ── 2. Sayfa Fabrikası ve Alt Sınır Ölçümü ──
+      const root = document.getElementById('udf-pages-root');
+      const firstPage = root.querySelector('.udf-page');
+      if (!firstPage) return;
+
+      // Önce tüm sekmeleri gerçek DOM koordinatlarına oturt
+      layoutAllTabs(root);
+
+      function buildPageSection(pageNo) {{
+        const wrap = document.createElement('section');
+        wrap.className = 'udf-page-wrap';
+        const headerHtml = pageNo === 1 ? CFG.headerP1Html : CFG.headerP2Html;
+        const footerHtml = pageNo === 1 ? CFG.footerP1Html : CFG.footerP2Html;
+        const sigHtml = pageNo === 1 ? CFG.signaturePage1Html : '';
+        wrap.innerHTML =
+          '<div class="udf-page" style="' + CFG.pageStyle + '">' +
+            CFG.pageBackgroundHtml +
+            sigHtml +
+            '<header class="udf-header">' + headerHtml + '</header>' +
+            '<main class="udf-body-flow"></main>' +
+            CFG.validationFooterHtml +
+            '<footer class="udf-footer">' + footerHtml + '</footer>' +
+          '</div>' +
+          '<div class="udf-page-separator"></div>';
+        return wrap;
+      }}
+
+      function adjustHeaderClearance(pageEl) {{
+        const header = pageEl.querySelector('.udf-header');
+        if (!header) return;
+        const hText = (header.textContent || '').trim();
+        if (!hText && !header.querySelector('img,table')) return;
+        layoutAllTabs(header);
+        const neededTop = CFG.headerTopPx + header.offsetHeight + 8;
+        if (neededTop > CFG.padTopPx) {{
+          pageEl.style.paddingTop = neededTop.toFixed(1) + 'px';
+        }}
+      }}
+
+      function getFlowBottomLimit(pageEl) {{
+        let limit = pageEl.clientHeight - Math.max(8, CFG.padBottomPx);
+        const footer = pageEl.querySelector('.udf-footer');
+        if (footer && ((footer.textContent || '').trim() || footer.querySelector('img,table'))) {{
+          limit = Math.min(limit, footer.offsetTop - 4);
+        }}
+        const valText = pageEl.querySelector('.udf-validation-text') || pageEl.querySelector('.udf-validation-footer');
+        if (valText) {{
+          const vTop = valText.getBoundingClientRect().top - pageEl.getBoundingClientRect().top;
+          if (vTop > 0) limit = Math.min(limit, vTop - 4);
         }}
         return limit;
-      }};
+      }}
 
-      for (let i = 0; i < pages.length - 1; i++) {{
-        const currentBody = bodyOf(pages[i]);
-        const nextBody = bodyOf(pages[i + 1]);
-        if (!currentBody || !nextBody) continue;
+      function getFlowEndY(flowEl) {{
+        const last = flowEl.lastElementChild;
+        if (!last) return flowEl.offsetTop;
+        const pRect = flowEl.parentElement.getBoundingClientRect();
+        const lRect = last.getBoundingClientRect();
+        return lRect.bottom - pRect.top;
+      }}
 
-        const limit = pageBottomLimit(pages[i]);
-        let guard = 0;
-        // Deterministic one-way balancing: only push overflow forward.
-        while (currentBody.lastElementChild && contentBottom(currentBody) > limit && guard < 200) {{
-          nextBody.insertBefore(currentBody.lastElementChild, nextBody.firstElementChild);
-          guard += 1;
+      // ── 3. Uzun Paragrafı Gerçek Satır Sınırından Bölme ──
+      function collectTextNodes(el) {{
+        const list = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+        let n;
+        while ((n = walker.nextNode())) {{
+          if (n.parentElement && n.parentElement.classList.contains('udf-tab-marker')) continue;
+          if (n.nodeValue && n.nodeValue.length > 0) list.push(n);
         }}
+        return list;
+      }}
+
+      function splitParagraphAtLimit(paraEl, flowEl, limitY) {{
+        // Tablo/görsel/liste içeren özel blokları bölme; uzun sekme-başlıklı paragraflar bölünebilir
+        if (paraEl.querySelector('table,img,.udf-data-html,.udf-list-row')) {{
+          return null;
+        }}
+        const hasTabs = !!paraEl.querySelector('.udf-tab-marker');
+        const cs = getComputedStyle(paraEl);
+        const lineH = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.25) || 18;
+        const pRect = flowEl.parentElement.getBoundingClientRect();
+        const elTop = paraEl.getBoundingClientRect().top - pRect.top;
+        const avail = limitY - elTop;
+        if (avail < lineH * 2.1) return null;
+        if (hasTabs && paraEl.getBoundingClientRect().height < lineH * 3.5) return null;
+
+        const textNodes = collectTextNodes(paraEl);
+        if (!textNodes.length) return null;
+
+        // Tüm karakter konumlarını (nodeIdx, offset) üzerinden ikili arama ile bul
+        const segments = [];
+        let totalLen = 0;
+        for (const tn of textNodes) {{
+          segments.push({{ node: tn, start: totalLen, len: tn.nodeValue.length, orig: tn.nodeValue }});
+          totalLen += tn.nodeValue.length;
+        }}
+        if (totalLen < 30) return null;
+
+        function setVisiblePrefix(charCount) {{
+          for (const seg of segments) {{
+            if (charCount <= seg.start) {{
+              seg.node.nodeValue = '';
+            }} else if (charCount >= seg.start + seg.len) {{
+              seg.node.nodeValue = seg.orig;
+            }} else {{
+              seg.node.nodeValue = seg.orig.slice(0, charCount - seg.start);
+            }}
+          }}
+        }}
+
+        let lo = 1, hi = totalLen - 1, best = 0;
+        while (lo <= hi) {{
+          const mid = (lo + hi) >> 1;
+          setVisiblePrefix(mid);
+          if (getFlowEndY(flowEl) <= limitY) {{
+            best = mid;
+            lo = mid + 1;
+          }} else {{
+            hi = mid - 1;
+          }}
+        }}
+
+        // Tam metni geri yükle
+        setVisiblePrefix(totalLen);
+        if (best < 15 || best >= totalLen - 5) return null;
+
+        // Kelime ortasından bölmemek için en yakın boşluğa geri çek
+        let fullText = segments.map(s => s.orig).join('');
+        let splitAt = best;
+        while (splitAt > 10 && !/\\s/.test(fullText[splitAt - 1])) {{
+          splitAt--;
+        }}
+        if (splitAt < 10) splitAt = best;
+
+        // Klon oluştur: paraEl ilk parça, restEl kalan parça
+        const restEl = paraEl.cloneNode(true);
+        restEl.style.textIndent = '0px';
+        restEl.querySelectorAll('.udf-tab-marker').forEach(t => t.remove());
+
+        const restNodes = collectTextNodes(restEl);
+        setVisiblePrefix(splitAt);
+
+        let pos = 0;
+        for (let i = 0; i < restNodes.length; i++) {{
+          const orig = segments[i].orig;
+          const len = orig.length;
+          if (splitAt <= pos) {{
+            restNodes[i].nodeValue = orig;
+          }} else if (splitAt >= pos + len) {{
+            restNodes[i].nodeValue = '';
+          }} else {{
+            restNodes[i].nodeValue = orig.slice(splitAt - pos).replace(/^\\s+/, '');
+          }}
+          pos += len;
+        }}
+
+        // İlk parça boş kaldıysa iptal et
+        if (!(paraEl.textContent || '').trim() || !(restEl.textContent || '').trim()) {{
+          setVisiblePrefix(totalLen);
+          return null;
+        }}
+        return restEl;
+      }}
+
+      // ── 4. Çok Uzun Tabloyu Satır (TR) Bazında Bölme ──
+      function splitTableAtLimit(tableEl, flowEl, limitY) {{
+        const tbody = tableEl.tBodies && tableEl.tBodies[0] ? tableEl.tBodies[0] : tableEl;
+        const rows = Array.from(tbody.children).filter(r => r.tagName === 'TR');
+        if (rows.length < 2) return null;
+
+        const movedRows = [];
+        while (rows.length > 1 && getFlowEndY(flowEl) > limitY) {{
+          const lastRow = rows.pop();
+          movedRows.unshift(lastRow);
+          lastRow.remove();
+        }}
+        if (!movedRows.length) return null;
+        // Eğer tek kalan satır bile taşıyorsa ve sayfada başka eleman varsa tabloyu komple taşı
+        if (getFlowEndY(flowEl) > limitY && flowEl.children.length > 1) {{
+          for (const r of movedRows) tbody.appendChild(r);
+          return null;
+        }}
+        const nextTable = tableEl.cloneNode(false);
+        const colgroup = tableEl.querySelector(':scope > colgroup');
+        if (colgroup) nextTable.appendChild(colgroup.cloneNode(true));
+        const nextTbody = document.createElement('tbody');
+        for (const r of movedRows) nextTbody.appendChild(r);
+        nextTable.appendChild(nextTbody);
+        return nextTable;
+      }}
+
+      // ── 5. Gerçek DOM Ölçümlü Dinamik Sayfalama Döngüsü ──
+      const sourceFlow = firstPage.querySelector('.udf-body-flow');
+      const items = Array.from(sourceFlow.children);
+      root.innerHTML = '';
+
+      let pageNo = 1;
+      let curWrap = buildPageSection(pageNo);
+      root.appendChild(curWrap);
+      let curPage = curWrap.querySelector('.udf-page');
+      adjustHeaderClearance(curPage);
+      let curFlow = curPage.querySelector('.udf-body-flow');
+      let limitY = getFlowBottomLimit(curPage);
+
+      function startNewPage() {{
+        pageNo += 1;
+        curWrap = buildPageSection(pageNo);
+        root.appendChild(curWrap);
+        curPage = curWrap.querySelector('.udf-page');
+        adjustHeaderClearance(curPage);
+        curFlow = curPage.querySelector('.udf-body-flow');
+        limitY = getFlowBottomLimit(curPage);
+      }}
+
+      const queue = items.slice();
+      let safety = 0;
+      while (queue.length > 0 && safety < 5000) {{
+        safety++;
+        const node = queue.shift();
+        if (node.classList && node.classList.contains('udf-explicit-break')) {{
+          if (curFlow.children.length > 0) startNewPage();
+          continue;
+        }}
+
+        curFlow.appendChild(node);
+        if (node.classList && node.classList.contains('udf-paragraph')) {{
+          layoutParagraphTabs(node);
+        }}
+
+        if (getFlowEndY(curFlow) <= limitY) {{
+          continue;
+        }}
+
+        // Taşma oldu: önce paragraf/tablo bölme dene
+        if (node.classList && node.classList.contains('udf-paragraph')) {{
+          const remainder = splitParagraphAtLimit(node, curFlow, limitY);
+          if (remainder) {{
+            startNewPage();
+            queue.unshift(remainder);
+            continue;
+          }}
+        }} else if (node.tagName === 'TABLE' && node.classList.contains('udf-table')) {{
+          const nextTable = splitTableAtLimit(node, curFlow, limitY);
+          if (nextTable) {{
+            startNewPage();
+            queue.unshift(nextTable);
+            continue;
+          }}
+        }}
+
+        // Sayfada başka içerik varsa bu elemanı temiz bir sonraki sayfaya al
+        if (curFlow.children.length > 1) {{
+          curFlow.removeChild(node);
+          startNewPage();
+          queue.unshift(node);
+        }}
+        // Sayfada tek başına dev bir elemansa sonsuz döngüye girmeden bırak
+      }}
+
+      // Son sayfa tamamen boşsa (ör. sonda kalan explicit break) temizle
+      const allWraps = Array.from(root.querySelectorAll('.udf-page-wrap'));
+      if (allWraps.length > 1) {{
+        const lastWrap = allWraps[allWraps.length - 1];
+        const lastFlow = lastWrap.querySelector('.udf-body-flow');
+        if (lastFlow && lastFlow.children.length === 0) {{
+          lastWrap.remove();
+        }}
+      }}
+
+      // ── 6. Kesin Toplam Sayfa Sayısı ve 1/N Sayfa Numarası Basımı ──
+      const finalPages = Array.from(root.querySelectorAll('.udf-page'));
+      const totalPages = Math.max(1, finalPages.length);
+      window.__UDF_PAGE_COUNT = totalPages;
+
+      if (CFG.pageNumber && CFG.pageNumber.enabled) {{
+        const pn = CFG.pageNumber;
+        finalPages.forEach((pg, idx) => {{
+          const pNo = idx + 1;
+          if (pNo < (pn.startPage || 1)) return;
+          const badge = document.createElement('div');
+          badge.className = 'udf-page-number';
+          badge.setAttribute('style', pn.styleCss || '');
+          badge.textContent = (pn.foreStr || '') + pNo + (pn.separator || '/') + totalPages;
+          pg.appendChild(badge);
+        }});
       }}
     }})();
   </script>
@@ -1946,35 +2644,42 @@ class DocumentSession:
         if special_header_row:
             return special_header_row
 
-        if self._is_udf_inline_numbered_tab_row(paragraph, context):
-            rendered = self._render_udf_inline_numbered_tab_row(paragraph, context)
-            if rendered:
-                return rendered
+        raw_tabset = (paragraph.attrib.get("TabSet") or "").strip()
+        parsed_tabset = self._parse_udf_tabset_attr(raw_tabset)
+        has_explicit_tabset = bool(parsed_tabset)
 
-        paragraph_kind = self._classify_udf_paragraph(paragraph, context)
-        if paragraph_kind == "label_value":
-            rendered = self._render_udf_label_value_row(paragraph, context)
-            if rendered:
-                return rendered
-        if paragraph_kind == "plain_tab_label":
-            rendered = self._render_udf_plain_tab_label_row(paragraph, context)
-            if rendered:
-                return rendered
+        # Saf TabSet + Hanging cetvel motoru: XML'de açık TabSet tanımlıysa
+        # CSS Grid hack'lerine girmeden doğrudan cetvel koordinatlarıyla çiz.
+        if not has_explicit_tabset:
+            if self._is_udf_inline_numbered_tab_row(paragraph, context):
+                rendered = self._render_udf_inline_numbered_tab_row(paragraph, context)
+                if rendered:
+                    return rendered
 
-        if paragraph_kind == "list_continuation":
-            continuation = self._render_udf_list_value_continuation(paragraph, context)
-            if continuation:
-                return continuation
+            paragraph_kind = self._classify_udf_paragraph(paragraph, context)
+            if paragraph_kind == "label_value":
+                rendered = self._render_udf_label_value_row(paragraph, context)
+                if rendered:
+                    return rendered
+            if paragraph_kind == "plain_tab_label":
+                rendered = self._render_udf_plain_tab_label_row(paragraph, context)
+                if rendered:
+                    return rendered
 
-        if paragraph_kind == "hanging_value_continuation":
-            continuation = self._render_udf_hanging_value_continuation_row(paragraph, context)
-            if continuation:
-                return continuation
+            if paragraph_kind == "list_continuation":
+                continuation = self._render_udf_list_value_continuation(paragraph, context)
+                if continuation:
+                    return continuation
 
-        if paragraph_kind == "tab_continuation":
-            continuation = self._render_udf_plain_tab_continuation_row(paragraph, context)
-            if continuation:
-                return continuation
+            if paragraph_kind == "hanging_value_continuation":
+                continuation = self._render_udf_hanging_value_continuation_row(paragraph, context)
+                if continuation:
+                    return continuation
+
+            if paragraph_kind == "tab_continuation":
+                continuation = self._render_udf_plain_tab_continuation_row(paragraph, context)
+                if continuation:
+                    return continuation
 
         self._update_udf_list_directive(paragraph, context)
         paragraph_style = self._build_udf_block_style(paragraph)
@@ -1997,7 +2702,11 @@ class DocumentSession:
                 parts.append(rendered)
 
         plain_text = self._extract_udf_structured_row_text(paragraph, context)
-        if not plain_text.strip() and not list_marker:
+        has_rich_part = any(
+            ("<table" in p.lower() or "<img" in p.lower() or "udf-data-html" in p)
+            for p in parts
+        )
+        if not plain_text.strip() and not list_marker and not has_rich_part:
             parts = ["<br>"]
         elif not parts and not list_marker:
             parts.append("<br>")
@@ -2011,7 +2720,9 @@ class DocumentSession:
             marker_style = self._build_udf_list_marker_style(paragraph)
             return self._render_udf_list_paragraph(paragraph_style, list_marker, "".join(parts), marker_style)
 
-        return f'<div class="udf-paragraph" style="{paragraph_style}">{"".join(parts)}</div>'
+        tabset_attr = self._parse_udf_tabset_attr(paragraph.attrib.get("TabSet", ""))
+        data_attr = f' data-tabset="{escape(tabset_attr)}"' if tabset_attr else ""
+        return f'<div class="udf-paragraph"{data_attr} style="{paragraph_style}">{"".join(parts)}</div>'
 
     def _render_udf_esas_karar_header_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
         """Render only structural multi-field header tab row as stable two-column layout."""
@@ -2039,7 +2750,7 @@ class DocumentSession:
                 has_tab = True
                 continue
             if child.tag == "field":
-                runs.append(self._extract_udf_field_text(child, context.cdata_text))
+                runs.append(self._extract_udf_field_text(child, context.cdata_text, context.data_fields))
                 continue
             if child.tag in ("content", "space"):
                 runs.append(self._extract_udf_text_slice(context.cdata_text, child))
@@ -2213,6 +2924,8 @@ class DocumentSession:
             return "list_continuation"
         if self._safe_float(paragraph.attrib.get("Hanging")) <= 0:
             return "body"
+        if ":" not in row_text and "\t" not in row_text:
+            return "body"
         if self._udf_paragraph_has_leading_label(paragraph):
             return "label_value"
         return "body"
@@ -2281,6 +2994,13 @@ class DocumentSession:
                     label_parts.append(
                         f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
                     )
+                elif (child.tag == "space" or " " in label_text) and label_parts:
+                    label_width_parts.append(" ")
+                    label_style = self._build_udf_text_style(child)
+                    if child.attrib.get("underline") == "true":
+                        label_has_underline = True
+                        label_style = self._strip_udf_underline_style(label_style)
+                    label_parts.append(f'<span style="{label_style}"> </span>')
                 continue
 
             value_text = text
@@ -2305,24 +3025,32 @@ class DocumentSession:
                 has_colon,
             )
 
-        base_shared_label_px = self._pt_to_px(155.0)
-        if context.shared_colon_column_px <= 0:
-            context.shared_colon_column_px = base_shared_label_px
-
+        explicit_tab_pt = self._udf_label_tab_stop_width_pt(paragraph.attrib.get("TabSet"))
         label_width = self._udf_label_column_width_px(
             paragraph,
             label_width_text or label_text_joined,
             tab_count_before_colon,
         )
-        label_width = max(label_width, context.shared_colon_column_px, base_shared_label_px)
-        context.shared_colon_column_px = max(context.shared_colon_column_px, label_width)
+        if context.current_section_tag == "header" and explicit_tab_pt > 0:
+            # Üst bilgi satırları (ör. ESAS NO / KARAR NO TabSet=72pt) kendi sekme durağını korur
+            label_width = max(self._pt_to_px(explicit_tab_pt), len(label_text_joined) * 7.5 + 8.0)
+        elif explicit_tab_pt > 0:
+            # Belgenin açıkça tanımladığı TabSet durağına sadık kal (ör. 134pt veya 189pt)
+            label_width = max(label_width, self._pt_to_px(explicit_tab_pt))
+        else:
+            base_shared_label_px = self._pt_to_px(155.0)
+            if context.shared_colon_column_px <= 0:
+                context.shared_colon_column_px = base_shared_label_px
+            label_width = max(label_width, context.shared_colon_column_px, base_shared_label_px)
+            context.shared_colon_column_px = max(context.shared_colon_column_px, label_width)
         row_style = self._build_udf_label_value_row_style(
             paragraph,
             label_width_text or label_text_joined,
             tab_count_before_colon,
             forced_label_width_px=label_width,
         )
-        context.plain_tab_continuation_indent_px = label_width + 18.0
+        if context.current_section_tag != "header":
+            context.plain_tab_continuation_indent_px = label_width + 24.0
         label_style = self._build_udf_label_cell_style(paragraph)
         colon_style = self._build_udf_colon_cell_style(paragraph)
 
@@ -2444,6 +3172,13 @@ class DocumentSession:
                     label_parts.append(
                         f'<span style="{label_style}">{self._escape_udf_label_text(label_text)}</span>'
                     )
+                elif (child.tag == "space" or " " in label_text) and label_parts:
+                    label_width_parts.append(" ")
+                    label_style = self._build_udf_text_style(child)
+                    if child.attrib.get("underline") == "true":
+                        label_has_underline = True
+                        label_style = self._strip_udf_underline_style(label_style)
+                    label_parts.append(f'<span style="{label_style}"> </span>')
                 continue
 
             value_text = text
@@ -2670,7 +3405,7 @@ class DocumentSession:
             return ""
 
         style = self._build_udf_block_style(paragraph)
-        style = f"{style};padding-left:{context.plain_tab_continuation_indent_px:.0f}px;text-align:left"
+        style = f"{style};padding-left:{context.plain_tab_continuation_indent_px:.0f}px;text-indent:0;text-align:left"
         return f'<div class="udf-paragraph udf-label-continuation" style="{style}">{"".join(parts)}</div>'
 
     def _render_udf_label_continuation_row(self, paragraph: ET.Element, context: UDFRenderContext) -> str:
@@ -2683,7 +3418,7 @@ class DocumentSession:
             if child.tag == "tab":
                 text = "\t"
             elif child.tag == "field":
-                text = self._extract_udf_field_text(child, context.cdata_text)
+                text = self._extract_udf_field_text(child, context.cdata_text, context.data_fields)
             else:
                 text = self._extract_udf_text_slice(context.cdata_text, child)
             if skipping_leading_gap:
@@ -2847,19 +3582,23 @@ class DocumentSession:
         return False
 
     def _is_udf_body_colon_paragraph(self, paragraph: ET.Element, row_text: str) -> bool:
-        """Avoid treating body headings like TALEP:/CEVAP: as metadata columns."""
+        """Avoid treating body headings like TALEP:/CEVAP:/DAVANIN ÖZETİ: as narrow 2-column grids."""
         if ":" not in row_text:
             return False
         if self._safe_float(paragraph.attrib.get("Hanging")) > 0:
             return False
-        if self._safe_float(paragraph.attrib.get("FirstLineIndent")) <= 0:
-            return False
         if self._is_udf_plain_tab_continuation_text(row_text):
             return False
+        # Hanging=0 ve iki yana yaslı (Alignment=3) paragraflar (DAVANIN ÖZETİ, SAVUNMANIN ÖZETİ vb.)
+        # 1. satırda TabSet durağını kullanır, 2. satırdan itibaren sol kenardan (x=0) devam eder.
         if paragraph.attrib.get("Alignment") == "3":
             return True
         before, after = row_text.split(":", 1)
         label = before.strip()
+        if len(after.strip()) > 95:
+            return True
+        if self._safe_float(paragraph.attrib.get("FirstLineIndent")) <= 0:
+            return False
         return bool(label and after.strip() and len(label) <= 32)
 
     def _is_udf_plain_tab_colon_row(self, row_text: str, paragraph: ET.Element) -> bool:
@@ -2903,7 +3642,12 @@ class DocumentSession:
         """Detect a tab-prefixed continuation of a previous plain label row."""
         if not self._is_udf_plain_tab_continuation_text(row_text):
             return False
-        if row_text.strip().isupper() and len(row_text.strip()) > 12:
+        if (
+            paragraph.attrib.get("RepeatingLabel") != "true"
+            and self._safe_float(paragraph.attrib.get("Hanging")) <= 0
+            and row_text.strip().isupper()
+            and len(row_text.strip()) > 12
+        ):
             return False
         return True
 
@@ -2971,7 +3715,7 @@ class DocumentSession:
         if child.tag == "tab":
             return "\t"
         if child.tag == "field":
-            return self._extract_udf_field_text(child, context.cdata_text)
+            return self._extract_udf_field_text(child, context.cdata_text, context.data_fields)
         return self._extract_udf_text_slice(context.cdata_text, child)
 
     def _is_udf_repeating_continuation_row(self, paragraph: ET.Element) -> bool:
@@ -3608,8 +4352,16 @@ class DocumentSession:
         trim_trailing_newline: bool = False,
         paragraph_tabset: str = "",
     ) -> str:
-        """Field düğümünü metin/stil kaybı olmadan HTML'e çevirir."""
-        text = self._extract_udf_field_text(element, context.cdata_text)
+        """Field düğümünü (Format 1.7 <data> öncelikli) metin/stil kaybı olmadan HTML'e çevirir."""
+        field_name = (element.attrib.get("fieldName") or "").strip()
+        if field_name and context.data_fields and field_name in context.data_fields:
+            data_val = context.data_fields[field_name]
+            if data_val and "<table" in data_val.lower() and "<tr" in data_val.lower():
+                return self._sanitize_udf_data_html(data_val)
+            text = data_val
+        else:
+            text = self._extract_udf_field_text(element, context.cdata_text, context.data_fields)
+
         if trim_trailing_newline:
             text = self._trim_single_trailing_newline(text)
         if not text:
@@ -3620,12 +4372,13 @@ class DocumentSession:
         return rendered.replace("<span ", '<span class="udf-field" ', 1) if rendered.startswith("<span ") else rendered
 
     def _render_udf_tab(self, element: ET.Element, paragraph_tabset: str = "") -> str:
-        """UDF sekmesini yaklaşık genişlikte HTML boşluğuna çevirir."""
-        tabset = element.attrib.get("TabSet", "") or paragraph_tabset
-        width_px = self._udf_tab_stop_width_px(tabset)
-        if width_px <= 0:
-            return '<span class="udf-tab"> </span>'
-        return f'<span class="udf-tab" style="width:{min(width_px, 420.0):.0f}px">&nbsp;</span>'
+        """UDF <tab> düğümünü gerçek cetvel motorunun ölçeceği işaretçiye çevirir."""
+        if element.attrib.get("underline") == "true":
+            return (
+                '<span class="udf-tab udf-tab-marker" data-tab="1" '
+                'style="border-bottom:1px solid currentColor;line-height:1.05;box-sizing:border-box;">&nbsp;</span>'
+            )
+        return '<span class="udf-tab udf-tab-marker" data-tab="1">&nbsp;</span>'
 
     def _trim_single_trailing_newline(self, text: str) -> str:
         """Trim one trailing LF emitted by UDF editor so paragraph margins don't double-space."""
@@ -3638,29 +4391,22 @@ class DocumentSession:
         return text
 
     def _render_udf_text_with_tabs(self, text: str, style: str, tabset: Optional[str] = None) -> str:
-        """Render literal tab characters with deterministic widths."""
+        """Literal \\t karakterlerini cetvel (TabSet) motoru için işaretli sekmelere çevirir."""
         if "\t" not in text:
             return f'<span style="{style}">{escape(text)}</span>'
-        tab_count = text.count("\t")
-        # Uzun/çok tablı satırlarda mutlak tab stop'u genişlik olarak uygulamak satırı bozuyor.
-        # Bu durumda stabil varsayılan sekmeye dön.
-        if tab_count > 1 or len(text) > 100:
-            tab_html = '<span class="udf-tab">&nbsp;</span>'
-        else:
-            tab_width_px = self._udf_tab_stop_width_px(tabset)
-            tab_html = (
-                f'<span class="udf-tab" style="width:{min(tab_width_px, 420.0):.0f}px">&nbsp;</span>'
-                if tab_width_px > 0
-                else '<span class="udf-tab">&nbsp;</span>'
-            )
+        has_underline = "text-decoration:underline" in style.replace(" ", "").lower()
+        tab_style_attr = (
+            ' style="border-bottom:1px solid currentColor;line-height:1.05;box-sizing:border-box;"'
+            if has_underline else ""
+        )
         parts = text.split("\t")
-        res = ""
+        out = []
         for i, part in enumerate(parts):
             if i > 0:
-                # Sekme karakterini alt çizgiyi ve genişliği koruyacak şekilde ekle
-                res += tab_html
-            res += escape(part)
-        return f'<span style="{style}">{res}</span>'
+                out.append(f'<span class="udf-tab udf-tab-marker" data-tab="1"{tab_style_attr}>&nbsp;</span>')
+            if part:
+                out.append(f'<span style="{style}">{escape(part)}</span>')
+        return "".join(out)
 
     def _udf_tab_stop_width_px(self, tabset: Optional[str]) -> float:
         """Convert first UDF TabSet stop to px width for inline tab rendering."""
@@ -3676,7 +4422,7 @@ class DocumentSession:
         try:
             start = int(float(element.attrib.get("startOffset", "0")))
             length = int(float(element.attrib.get("length", "0")))
-        except ValueHata:
+        except ValueError:
             return ""
 
         if length <= 0 or start < 0:
@@ -3716,8 +4462,18 @@ class DocumentSession:
         except Exception:
             return text
 
-    def _extract_udf_field_text(self, element: ET.Element, cdata_text: str) -> str:
-        """Field içeriğini önce offset/length, sonra attribute/text fallback ile bulur."""
+    def _extract_udf_field_text(
+        self,
+        element: ET.Element,
+        cdata_text: str,
+        data_fields: Optional[dict[str, str]] = None,
+    ) -> str:
+        """Field içeriğini önce <data> bloğu, sonra offset/length ve attribute/text fallback ile bulur."""
+        if data_fields:
+            field_name = (element.attrib.get("fieldName") or "").strip()
+            if field_name and field_name in data_fields:
+                return data_fields[field_name]
+
         text = self._extract_udf_text_slice(cdata_text, element)
         if text:
             return text
@@ -3766,7 +4522,12 @@ class DocumentSession:
 
         if right_indent:
             styles.append(f"padding-right:{self._pt_to_px(self._safe_float(right_indent)):.0f}px")
-        if hanging_indent_px > 0 and self._udf_paragraph_has_leading_label(element):
+        has_explicit_tabset = bool(self._parse_udf_tabset_attr(element.attrib.get("TabSet", "")))
+        if hanging_indent_px > 0 and has_explicit_tabset:
+            # Saf cetvel kuralı: 2. ve sonraki satırlar LeftIndent+Hanging, 1. satır LeftIndent+FirstLineIndent
+            styles.append(f"padding-left:{left_indent_px + hanging_indent_px:.1f}px")
+            styles.append(f"text-indent:{first_indent_px - hanging_indent_px:.1f}px")
+        elif hanging_indent_px > 0 and self._udf_paragraph_has_leading_label(element):
             styles.append(f"padding-left:{left_indent_px + hanging_indent_px:.0f}px")
             styles.append(f"text-indent:{first_indent_px - hanging_indent_px:.0f}px")
         elif hanging_indent_px > 0:
@@ -3774,9 +4535,6 @@ class DocumentSession:
             if self._is_udf_repeating_continuation_row(element):
                 continuation_px = max(0.0, hanging_indent_px - self._pt_to_px(22.0))
             styles.append(f"padding-left:{left_indent_px + continuation_px:.0f}px")
-            # For hanging-indent continuation paragraphs, first-line indent is relative to the
-            # hanging column, not an extra offset on top of it. Applying both values directly
-            # doubles the indent on follow-up rows such as party lists in petition UDFs.
             text_indent_px = first_indent_px - hanging_indent_px
             if text_indent_px != 0:
                 styles.append(f"text-indent:{text_indent_px:.0f}px")
@@ -3935,9 +4693,11 @@ class DocumentSession:
         hanging_px = self._pt_to_px(self._safe_float(element.attrib.get("Hanging")))
         has_tabset = bool((element.attrib.get("TabSet") or "").strip())
         tab_px = self._pt_to_px(self._udf_label_tab_stop_width_pt(element.attrib.get("TabSet")))
+        if has_tabset and tab_px > 0:
+            if tab_count > 1:
+                tab_px += min(tab_count - 1, 3) * self._pt_to_px(18.0)
+            return tab_px
         common_label_px = self._udf_common_legal_label_width_px(label_text)
-        if tab_count > 1 and tab_px > 0 and has_tabset:
-            tab_px += min(tab_count - 1, 3) * self._pt_to_px(18.0)
         label_px = self._pt_to_px(142.0) if is_structured else 0.0
         if common_label_px > 0:
             label_px = max(label_px, common_label_px)
@@ -4020,9 +4780,12 @@ class DocumentSession:
         size = element.attrib.get("size")
 
         if family:
-            if family.lower() == "dialog":
+            if family.lower() in ("dialog", "serif", "times"):
                 family = "Times New Roman"
-            styles.append(f"font-family:'{family}', 'Times New Roman', serif")
+            if family.lower() == "times new roman":
+                styles.append("font-family:'Times New Roman', 'Liberation Serif', Georgia, serif")
+            else:
+                styles.append(f"font-family:'{family}', 'Times New Roman', 'Liberation Serif', serif")
         if size:
             css_size = self._udf_css_font_size(self._safe_float(size))
             if css_size > 0:
@@ -4437,7 +5200,7 @@ class DocumentSession:
         for match in re.finditer(r"\{\\f(\d+)[^;{}]*\s([^;{}]+);", group):
             try:
                 idx = int(match.group(1))
-            except ValueHata:
+            except ValueError:
                 continue
             family = " ".join((match.group(2) or "").split()).strip()
             if family:
@@ -4531,14 +5294,14 @@ class DocumentSession:
         if name.lower().endswith("content.xml"):
             try:
                 return raw.decode("utf-8")
-            except UnicodeDecodeHata:
+            except UnicodeDecodeError:
                 pass
 
         encodings = ['utf-8', 'windows-1254', 'utf-16', 'iso-8859-9', 'latin5']
         for enc in encodings:
             try:
                 return raw.decode(enc)
-            except UnicodeDecodeHata:
+            except UnicodeDecodeError:
                 continue
 
         return raw.decode('utf-8', errors='replace')
@@ -4651,21 +5414,51 @@ class DocumentSession:
         )
 
     def _has_udf_structural_signature_table(self, root: ET.Element, context: UDFRenderContext) -> bool:
-        """Some UDFs already carry judge/clerk signature placement as a table."""
+        """
+        Belge zaten gövde/tablo/<data> içinde imza bloğu veya e-imza ikonu taşıyorsa
+        sağ üste yapay mühür bloğu bindirilmesini engeller.
+        """
+        if context.data_fields and any(
+            k.lower() == "imza" and (v or "").strip()
+            for k, v in context.data_fields.items()
+        ):
+            return True
+
+        elements_root = root.find("./elements")
+        if elements_root is not None:
+            # Gömülü küçük e-imza simgesi varsa (UYAP belgelerindeki imza ikonları)
+            for img in elements_root.findall(".//image"):
+                w = self._safe_float(img.attrib.get("width", "0"))
+                h = self._safe_float(img.attrib.get("height", "0"))
+                if 0 < w <= 40 and 0 < h <= 40:
+                    return True
+
         for table in root.findall("./elements/table"):
             parts = []
             for paragraph in table.findall(".//paragraph"):
                 parts.append(self._extract_udf_paragraph_plain_text(paragraph, context.cdata_text))
             text = " ".join(parts).casefold()
-            if "hakim" in text and "katip" in text:
+            if any(tok in text for tok in ("e-imza", "elektronik imza", "resmi mühür", "başkan", "üye")) or (
+                "hakim" in text and "katip" in text
+            ):
                 return True
+
+        # Gövde paragraflarında zaten e-imzalı imza bloğu veya mahkeme heyeti imzaları varsa çakışma yaratma
+        body_low = (context.cdata_text or "").casefold()
+        if (
+            "e-imza" in body_low
+            or "elektronik imza" in body_low
+            or ("başkan" in body_low and "üye" in body_low)
+            or ("hakim" in body_low and "katip" in body_low)
+        ):
+            return True
+
         return False
 
     def _render_udf_validation_footer(self, root: ET.Element, context: UDFRenderContext) -> str:
-        """Render UYAP verification strip when package metadata exposes it."""
+        """Render UYAP verification strip + client-side QR code when metadata exposes it."""
         web_id = self._extract_udf_web_id(root)
         verification_code = (context.document_properties.get("uyapdogrulamakodu") or "").strip()
-        registry_no = (context.document_properties.get("uyapsicil") or "").strip()
         if not web_id and not verification_code:
             return ""
 
@@ -4677,9 +5470,21 @@ class DocumentSession:
         if display_code:
             text += f'<span class="udf-validation-code">{escape(display_code)}</span> '
         text += "kodu ile erişebilirsiniz."
+
+        qr_svg = ""
+        qr_target_code = verification_code or web_id
+        if qr_target_code:
+            try:
+                from ..utils.qr_svg import generate_qr_svg
+                qr_payload = f"https://vatandas.uyap.gov.tr/?kod={qr_target_code}"
+                qr_svg = generate_qr_svg(qr_payload, quiet_zone=1)
+            except Exception:
+                qr_svg = ""
+
         return (
             '<div class="udf-validation-footer">'
             f'<div class="udf-validation-text">{text}</div>'
+            f'{qr_svg}'
             '</div>'
         )
 
@@ -4907,10 +5712,12 @@ class DocumentSession:
             self._pt_to_px(42.52),
         )
 
+        self._udf_is_landscape = False
         if page_format is not None:
             orientation = page_format.attrib.get("paperOrientation", "1")
             if orientation == "0" or orientation == "2":
                 width_pt, min_height_pt = 891.0, 630.0
+                self._udf_is_landscape = True
 
             top = self._safe_float(page_format.attrib.get("topMargin"))
             right = self._safe_float(page_format.attrib.get("rightMargin"))
@@ -4945,11 +5752,121 @@ class DocumentSession:
             float(padding[3]),
         )
 
+        page_w = "297mm" if self._udf_is_landscape else "210mm"
+        page_h = "210mm" if self._udf_is_landscape else "297mm"
         return (
-            f"width:210mm;"
-            f"height:297mm;"
+            f"width:{page_w};"
+            f"height:{page_h};"
             f"padding:{padding[0]:.2f}px {padding[1]:.2f}px {padding[2]:.2f}px {padding[3]:.2f}px;"
         )
+
+    def _extract_udf_data_fields(self, root: ET.Element) -> dict[str, str]:
+        """Format 1.7 UDF şablonlarındaki <data> bloğundan alan değerlerini okur."""
+        data_node = root.find("./data")
+        if data_node is None:
+            return {}
+        fields: dict[str, str] = {}
+        for child in data_node:
+            tag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
+            if not tag:
+                continue
+            val = "".join(child.itertext())
+            if val:
+                val = self._repair_udf_mojibake(val)
+            fields[tag] = val
+        return fields
+
+    def _sanitize_udf_data_html(self, raw_html: str) -> str:
+        """<data><imza> gibi gömülü HTML tablo alanlarını güvenli biçimde temizler."""
+        cleaned = re.sub(r"<\s*(script|iframe|object|embed|style)[^>]*>.*?<\s*/\s*\1\s*>", "", raw_html, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"\s+on[a-z]+\s*=\s*(['\"]).*?\1", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"javascript\s*:", "", cleaned, flags=re.IGNORECASE)
+        # Hücre içi satır sonlarını <br> olarak koru
+        def _td_br(match):
+            open_tag, body, close_tag = match.group(1), match.group(2), match.group(3)
+            body = body.strip().replace("\r\n", "\n").replace("\n", "<br>")
+            return f"{open_tag}{body}{close_tag}"
+        cleaned = re.sub(r"(<td\b[^>]*>)(.*?)(</td>)", _td_br, cleaned, flags=re.IGNORECASE | re.DOTALL)
+        return f'<div class="udf-data-html">{cleaned}</div>'
+
+    def _parse_udf_tabset_attr(self, tabset: Optional[str]) -> str:
+        """UDF TabSet ('149.0:0:0,275.0:2:0') değerini px bazlı 'posPx:align' listesine çevirir."""
+        if not tabset:
+            return ""
+        stops: list[tuple[float, int]] = []
+        for token in str(tabset).split(","):
+            token = token.strip()
+            if not token:
+                continue
+            parts = token.split(":")
+            pos_pt = self._safe_float(parts[0])
+            if pos_pt <= 0:
+                continue
+            align = 0
+            if len(parts) > 1:
+                try:
+                    align = int(float(parts[1]))
+                except ValueError:
+                    align = 0
+            stops.append((self._pt_to_px(pos_pt), align))
+        if not stops:
+            return ""
+        stops.sort(key=lambda item: item[0])
+        return ",".join(f"{pos:.2f}:{align}" for pos, align in stops)
+
+    def _extract_udf_page_number_config(self, sections: list[ET.Element]) -> dict:
+        """Footer/header sayfa numarası ayarlarını JS dinamik sayfalama için JSON yapılandırmasına çevirir."""
+        for section in sections:
+            if not any(key.startswith("pageNumber-") for key in section.attrib):
+                continue
+            spec = (section.attrib.get("pageNumber-spec") or "").strip().upper()
+            if spec.endswith("_0"):
+                continue
+            fore_str = section.attrib.get("pageNumber-foreStr", "")
+            separator = section.attrib.get("pageNumber-seperator", "/")
+            start_page = int(max(1, self._safe_float(section.attrib.get("startPage", "1"))))
+            footer_offset_pt = self._safe_float(section.attrib.get("footerFOffset"))
+            bottom_px = max(8.0, self._pt_to_px(footer_offset_pt) if footer_offset_pt > 0 else self._udf_footer_offset_px)
+            alignment_code = self._udf_page_number_alignment(section)
+            left_pad_px = self._udf_padding_px[3] if self._udf_padding_px != (0.0, 0.0, 0.0, 0.0) else 57.0
+            right_pad_px = self._udf_padding_px[1] if self._udf_padding_px != (0.0, 0.0, 0.0, 0.0) else 57.0
+
+            styles = ["position:absolute", f"bottom:{bottom_px:.0f}px", "z-index:4", "pointer-events:none"]
+            if alignment_code == "0":
+                styles.extend([f"left:{left_pad_px:.0f}px", "right:auto", "text-align:left"])
+            elif alignment_code == "2":
+                styles.extend(["left:auto", f"right:{right_pad_px:.0f}px", "text-align:right"])
+            else:
+                styles.extend(["left:0", "right:0", "text-align:center"])
+
+            family = section.attrib.get("pageNumber-fontFace")
+            if family:
+                styles.append(f"font-family:'{family}'")
+            font_size = self._safe_float(section.attrib.get("pageNumber-fontSize"))
+            if font_size > 0:
+                styles.append(f"font-size:{self._udf_css_font_size(font_size):.2f}pt")
+            else:
+                styles.append("font-size:10pt")
+            if section.attrib.get("pageNumber-fontBold") == "true":
+                styles.append("font-weight:700")
+            if section.attrib.get("pageNumber-fontItalic") == "true":
+                styles.append("font-style:italic")
+            color = (
+                self._udf_argb_to_css(section.attrib.get("pageNumber-foreground"))
+                or self._udf_argb_to_css(section.attrib.get("pageNumber-foreColor"))
+                or self._udf_argb_to_css(section.attrib.get("pageNumber-fontColor"))
+            )
+            if color:
+                styles.append(f"color:{color}")
+
+            return {
+                "enabled": True,
+                "startPage": start_page,
+                "foreStr": fore_str,
+                "separator": separator,
+                "styleCss": ";".join(styles),
+            }
+        return {"enabled": False}
 
     def _render_udf_page_section(
         self,
@@ -5166,7 +6083,7 @@ class DocumentSession:
                 continue
             try:
                 numbers.append(float(chunk))
-            except ValueHata:
+            except ValueError:
                 continue
         return numbers
 

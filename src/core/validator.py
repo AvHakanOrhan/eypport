@@ -8,6 +8,7 @@ Dosya bütünlüğü ve imza kontrolü.
 import hashlib
 import os
 import xml.etree.ElementTree as ET
+from typing import Optional
 from .models import EYPPackage
 
 
@@ -30,6 +31,9 @@ class EYPValidator:
         ozet_path = self._find_paket_ozeti(package.extract_path)
         
         if not ozet_path:
+            # KEP/EML/UDF paketlerinde paketozeti.xml bulunmaz; mevcut geçerlilik durumunu koru
+            if package.package_type in ("kep", "eml", "udf"):
+                return package.is_valid
             package.signature_status = ""
             package.is_valid = False
             return False

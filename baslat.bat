@@ -1,6 +1,6 @@
 @echo off
 echo ========================================
-echo   EypPort v1.0 - Baslatiliyor...
+echo   EypPort v1.0.6 - Baslatiliyor...
 echo   PySide6 Qt 6 Widgets
 echo ========================================
 py main.py %*
